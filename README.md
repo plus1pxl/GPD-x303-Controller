@@ -67,8 +67,8 @@ The application uses the official GPD-X303S command protocol for configuration a
 ## Installation
 
 ```bash
-git clone <repository-url>
-cd <project-directory>
+git clone <https://github.com/plus1pxl/GPD-x303-Controller>
+cd <*directory-path*/GPD-x303-Controller>
 npm install
 ```
 
