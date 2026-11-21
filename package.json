@@ -3,9 +3,10 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "dev": "node server/index.js",
-    "dev:demo": "cross-env DEMO_MODE=1 node server/index.js",
-    "dev:frontend-demo": "cross-env NEXT_PUBLIC_DEMO_MODE=1 node server/index.js",
+    "dev": "next dev",
+    "dev:server": "node server/index.js",
+    "dev:demo": "cross-env DEMO_MODE=1 next dev",
+    "dev:demo:server": "cross-env DEMO_MODE=1 node server/index.js",
     "build": "next build",
     "start": "cross-env NODE_ENV=production node server/index.js",
     "start:demo": "cross-env NODE_ENV=production DEMO_MODE=1 node server/index.js",

@@ -1,9 +1,8 @@
 const { SerialPort } = require('serialport')
-const { ReadlineParser } = require('@serialport/parser-readline')
 
 const DEFAULT_BAUD = 9600
-const COMMAND_TIMEOUT_MS = 3000
-const INTER_COMMAND_DELAY_MS = 50
+const COMMAND_TIMEOUT_MS = 2000  // Reduced from 3000ms due to observed timeouts
+const INTER_COMMAND_DELAY_MS = 1000  // Increased from 50ms for device response time
 
 class SerialConnection {
   /**
@@ -13,8 +12,8 @@ class SerialConnection {
     this.path = options.path ?? null
     this.baudRate = options.baudRate ?? DEFAULT_BAUD
     this.debug = options.debug ?? process.env.SERIAL_DEBUG === '1'
+    this.verbose = options.verbose ?? process.env.SERIAL_VERBOSE === '1'
     this.port = null
-    this.parser = null
     this.queue = Promise.resolve()
     this._connected = false
     this._pendingResponse = null
@@ -53,15 +52,26 @@ class SerialConnection {
         stopBits: 1,
       })
 
-      this.parser = this.port.pipe(new ReadlineParser({ delimiter: '\n', includeDelimiter: false }))
+      // SCPI responses end with CR (and may include LF for multiline data)
+      // SCPI responses end with CR (and may include LF for multiline data)
+      // Use standard regex or newline/cr delimiter for robust SCPI parsing
+      // Where ReadlineParser is initialized in server/serial.js:
+      let rxBuffer = ''
+      this.port.on('data', (chunk) => {
+        if (this.verbose) console.log(`[${Date.now()}] [RAW CHUNK]`, JSON.stringify(chunk.toString('utf8')))
+        rxBuffer += chunk.toString('utf8')
+        const lines = rxBuffer.split(/\r\n|\r|\n/)
+        rxBuffer = lines.pop()
 
-      this.parser.on('data', (line) => {
-        const trimmed = String(line).replace(/\r$/, '').trim()
-        if (this.debug) console.log('[RX]', trimmed)
-        if (this._pendingResponse) {
-          const { resolve: res } = this._pendingResponse
-          this._pendingResponse = null
-          res(trimmed)
+        for (const line of lines) {
+          const trimmed = line.trim()
+          if (!trimmed) continue
+          if (this.debug) console.log('[RX]', trimmed)
+          if (this._pendingResponse) {
+            const { resolve: res } = this._pendingResponse
+            this._pendingResponse = null
+            res(trimmed)
+          }
         }
       })
 
@@ -113,7 +123,6 @@ class SerialConnection {
     }
 
     this.port = null
-    this.parser = null
     this._connected = false
   }
 
@@ -152,23 +161,37 @@ class SerialConnection {
         throw new Error('Serial device disconnected')
       }
 
-      const cmd = command.endsWith('\n') ? command : `${command}\n`
-      if (this.debug) console.log('[TX]', command.trim())
+      // SCPI protocol: commands end with LF, queries end with CR+LF
+    const cmdWithCrLf = command.endsWith('\r\n')
+        ? command
+        : `${command.replace(/[\r\n]+$/, '')}\r\n`
 
-      const responsePromise = expectResponse
+      if (this.verbose) {
+        console.log(`[${Date.now()}] [TX] ${command} (expectResponse=${expectResponse})`)
+      } else if (this.debug) {
+        console.log(`[TX] ${command}`)
+      }
+
+        const responsePromise = expectResponse
         ? new Promise((resolve, reject) => {
+            const pump = setInterval(() => {}, 10)
             const timer = setTimeout(() => {
+              clearInterval(pump)
               if (this._pendingResponse) {
+                const pending = this._pendingResponse
                 this._pendingResponse = null
-                reject(new Error('Serial timeout'))
+                pending.reject(new Error(`Serial timeout on command: ${command}`))
               }
             }, timeoutMs)
+
             this._pendingResponse = {
               resolve: (value) => {
+                clearInterval(pump)
                 clearTimeout(timer)
                 resolve(value)
               },
               reject: (err) => {
+                clearInterval(pump)
                 clearTimeout(timer)
                 reject(err)
               },
@@ -177,14 +200,15 @@ class SerialConnection {
         : Promise.resolve(undefined)
 
       await new Promise((resolve, reject) => {
-        this.port.write(cmd, (err) => {
+        this.port.write(cmdWithCrLf, (err) => {
           if (err) reject(new Error(err.message))
-          else this.port.drain((drainErr) => (drainErr ? reject(new Error(drainErr.message)) : resolve()))
+          else resolve()
         })
       })
 
       const result = expectResponse ? await responsePromise : undefined
-      await new Promise((r) => setTimeout(r, INTER_COMMAND_DELAY_MS))
+      const delayMs = command.trim().toUpperCase() === 'REMOTE' ? 350 : INTER_COMMAND_DELAY_MS
+      await new Promise((r) => setTimeout(r, delayMs))
       return result
     })
   }

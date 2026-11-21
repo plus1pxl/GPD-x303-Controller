@@ -141,14 +141,20 @@ export function usePowerSupply() {
 
   // WebSocket + hardware bridge (skipped in pure frontend demo mode).
   useEffect(() => {
+    console.log('[usePowerSupply] useLocalDemo:', useLocalDemo, 'env:', process.env.NEXT_PUBLIC_DEMO_MODE)
     if (useLocalDemo) return
 
     const dispose = createDeviceWebSocket(
       (state) => {
+        console.log('[usePowerSupply WS callback] State received:', state)
         setConnected(state.connected)
         setTracking(state.tracking)
         setBeep(state.beep)
-        setChannels((prev) => applyDeviceState(state, prev))
+        setChannels((prev) => {
+          const next = applyDeviceState(state, prev)
+          console.log('[usePowerSupply WS callback] Channels updated:', next)
+          return next
+        })
         setTelemetry((t) => {
           const next = applyDeviceState(state, channelsRef.current)
           const sample: TelemetrySample = {
@@ -433,6 +439,39 @@ export function usePowerSupply() {
     }
   }, [useLocalDemo, log, handleApiError])
 
+  const connectManual = useCallback(async (path: string, baudRate: number) => {
+    if (useLocalDemo) {
+      log(makeHistory('ALL', 'Connection failed', 'Manual connect not available in demo mode', 'error'))
+      throw new Error('Manual connect not available in demo mode')
+    }
+    try {
+      log(makeHistory('ALL', 'Manual connect', `Connecting to ${path} @ ${baudRate} bps`, 'info'))
+      const state = await api.connectManual(path, baudRate)
+      setConnected(state.connected)
+      log(makeHistory('ALL', 'Connected', `Successfully connected to ${path}`, 'success'))
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err)
+      handleApiError(err, 'Connection failed')
+      throw err
+    }
+  }, [useLocalDemo, log, handleApiError])
+
+  const disconnectManual = useCallback(async () => {
+    if (useLocalDemo) {
+      log(makeHistory('ALL', 'Disconnected', 'Demo mode - no hardware', 'info'))
+      setConnected(false)
+      return
+    }
+    try {
+      const state = await api.disconnectManual()
+      setConnected(state.connected)
+      log(makeHistory('ALL', 'Disconnected', 'Manual disconnect from port', 'info'))
+    } catch (err) {
+      handleApiError(err, 'Disconnect failed')
+      throw err
+    }
+  }, [useLocalDemo, log, handleApiError])
+
   const setTrackingMode = useCallback(
     async (mode: 'independent' | 'series' | 'parallel') => {
       if (useLocalDemo) {
@@ -493,6 +532,8 @@ export function usePowerSupply() {
     duplicatePreset,
     deletePreset,
     reconnect,
+    connectManual,
+    disconnectManual,
     setTrackingMode,
     setBeepEnabled,
   }

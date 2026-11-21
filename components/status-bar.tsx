@@ -35,12 +35,12 @@ export function StatusBar({
           </div>
         </div>
 
-        {/* Connection */}
+{/* Connection */}
         <button
           type="button"
           onClick={onToggleConnection}
           className="flex h-10 items-center gap-2 rounded-md border border-border bg-panel px-3 panel-inset active:bg-secondary"
-          aria-label={connected ? 'Connected to instrument — tap to reconnect' : 'Disconnected — tap to reconnect'}
+          aria-label={connected ? 'Connected — tap to disconnect (LOCAL)' : 'Disconnected — tap to connect (REMOTE)'}
         >
           {connected ? (
             <Wifi className="h-4 w-4 text-primary" />
@@ -48,7 +48,7 @@ export function StatusBar({
             <WifiOff className="h-4 w-4 text-destructive" />
           )}
           <span className="hidden font-mono text-xs sm:inline">
-            {connected ? 'LINK ACTIVE' : 'NO LINK'}
+            {connected ? 'REMOTE (LOCAL)' : 'CONNECT (REMOTE)'}
           </span>
           <span
             className="h-2 w-2 rounded-full"

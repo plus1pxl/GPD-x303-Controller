@@ -1,5 +1,6 @@
 const http = require('http')
 const path = require('path')
+require('dotenv').config()
 const express = require('express')
 const { WebSocketServer } = require('ws')
 const next = require('next')
@@ -75,8 +76,18 @@ function mergeState(partial) {
 
 function broadcast(wss, payload) {
   const data = JSON.stringify(payload)
+  const clientCount = wss.clients.size
+  console.log(`[BROADCAST] Sending to ${clientCount} clients:`, {
+    connected: payload.connected,
+    demo: payload.demo,
+    channelCount: Object.keys(payload.channels || {}).length,
+    channels: payload.channels,
+  })
   for (const client of wss.clients) {
-    if (client.readyState === 1) client.send(data)
+    if (client.readyState === 1) {
+      console.log('[WS] Sending packet to client')
+      client.send(data)
+    }
   }
 }
 
@@ -127,6 +138,7 @@ function simulateDemoTelemetry(state) {
 
 function startPolling(wss) {
   if (pollTimer) clearInterval(pollTimer)
+  console.log(`[APP] Starting polling every ${pollIntervalMs}ms`)
   pollTimer = setInterval(async () => {
     if (demoMode) {
       mergeState({ channels: simulateDemoTelemetry(deviceState) })
@@ -154,9 +166,12 @@ async function initializeDevice(wss) {
     return
   }
 
+  console.log('[INIT] Attempting connection...')
   try {
     const result = await driver.autoConnect(process.env.SERIAL_PORT || undefined)
+    console.log('[INIT] Connected successfully:', result)
     const full = await driver.readFullState()
+    console.log('[INIT] Read full state:', full)
     deviceState = {
       ...full,
       connected: true,
@@ -168,8 +183,11 @@ async function initializeDevice(wss) {
     connectError = null
     broadcast(wss, deviceState)
   } catch (err) {
+    console.error('[INIT] Connection failed, switching to demo mode:', err.message)
+    console.log('[INIT] Fallback to demo mode for UI testing')
     connectError = err.message
-    deviceState = { ...createDemoState(false), connected: false, demo: false, error: err.message }
+    deviceState = createDemoState(true)
+    deviceState.error = `Serial error: ${err.message}. Running in demo mode.`
     broadcast(wss, deviceState)
   }
 }
@@ -223,6 +241,82 @@ function buildApiRouter(wss) {
     }
   })
 
+  api.get('/ports', async (_req, res) => {
+    try {
+      console.log('[API/PORTS] Request received, demoMode:', demoMode)
+      if (demoMode) {
+        console.log('[API/PORTS] Returning empty ports (demo mode)')
+        return res.json([])
+      }
+      console.log('[API/PORTS] Calling driver.listPorts()...')
+      const ports = await driver.listPorts()
+      console.log('[API/PORTS] Ports from driver:', ports)
+      res.json(ports.map((p) => ({
+        path: p.path,
+        manufacturer: p.manufacturer,
+        serialNumber: p.serialNumber,
+        vendorId: p.vendorId,
+        productId: p.productId,
+      })))
+    } catch (err) {
+      console.error('[API/PORTS] Error:', err)
+      res.status(500).json({ error: err.message })
+    }
+  })
+
+  api.post('/connect', async (req, res) => {
+    if (demoMode) {
+      return res.status(400).json({ error: 'Cannot connect in demo mode' })
+    }
+    try {
+      const { path, baudRate } = req.body
+      if (!path) {
+        return res.status(400).json({ error: 'Port path required' })
+      }
+
+      // Disconnect current connection
+      if (driver.isConnected()) {
+        await driver.disconnect()
+      }
+
+      console.log(`[MANUAL-CONNECT] Connecting to ${path} @ ${baudRate}`)
+      const result = await driver.autoConnect(path, baudRate)
+      deviceState = {
+        ...await driver.readFullState(),
+        connected: true,
+        demo: false,
+        port: result.path,
+        baudRate: result.baudRate,
+        identification: result.identification,
+      }
+      connectError = null
+      broadcast(wss, deviceState)
+
+      console.log('[MANUAL-CONNECT] Successfully connected')
+      res.json(deviceState)
+    } catch (err) {
+      console.error('[MANUAL-CONNECT] Connection failed:', err.message)
+      await handleDriverError(err, res)
+    }
+  })
+
+  api.post('/disconnect', async (_req, res) => {
+    if (demoMode) {
+      return res.json(createDemoState(false))
+    }
+    try {
+      console.log('[MANUAL-DISCONNECT] Disconnecting...')
+      await driver.disconnect()
+      deviceState = createDemoState(false)
+      connectError = null
+      broadcast(wss, deviceState)
+      console.log('[MANUAL-DISCONNECT] Disconnected')
+      res.json(deviceState)
+    } catch (err) {
+      res.status(500).json({ error: err.message })
+    }
+  })
+
   api.get('/channel/:channel', (req, res) => {
     try {
       const ch = String(parseChannel(req.params.channel))
@@ -238,6 +332,7 @@ function buildApiRouter(wss) {
     try {
       const ch = parseChannel(req.params.channel)
       const { voltage } = req.body ?? {}
+      console.log(`[API] Setting voltage on CH${ch}: ${voltage}`)
       if (demoMode) {
         const current = deviceState.channels[String(ch)].setCurrent
         const { setVoltage, setCurrent } = clampChannelSettings(ch, voltage, current)
@@ -245,17 +340,21 @@ function buildApiRouter(wss) {
           channels: { [String(ch)]: { setVoltage, setCurrent } },
         })
         broadcast(wss, deviceState)
+        console.log(`[API] Demo mode - applied voltage ${setVoltage}`)
         return res.json({ setVoltage, setCurrent })
       }
 
       const currentSetting = deviceState.channels[String(ch)].setCurrent
+      console.log(`[API] Calling driver.setVoltageSafe for CH${ch}`)
       const result = await driver.setVoltageSafe(ch, voltage, currentSetting)
       mergeState({
         channels: { [String(ch)]: { setVoltage: result.setVoltage, setCurrent: result.setCurrent } },
       })
+      console.log(`[API] Applied voltage: ${result.setVoltage}`)
       broadcast(wss, deviceState)
       res.json(result)
     } catch (err) {
+      console.error(`[API] Error setting voltage:`, err.message)
       await handleDriverError(err, res)
     }
   })
@@ -377,16 +476,35 @@ nextApp.prepare().then(() => {
   expressApp.use(express.json())
 
   const server = http.createServer(expressApp)
+
   const wss = new WebSocketServer({ server, path: '/ws' })
 
-  wss.on('connection', (ws) => {
-    ws.send(JSON.stringify(deviceState))
-    ws.on('error', () => {})
-  })
+  // Handle WebSocket upgrade manually
+server.on('upgrade', (request, socket, head) => {
+  const pathname = new URL(request.url, `http://${request.headers.host}`).pathname
+
+  if (pathname === '/ws') {
+    console.log('[WS] Upgrade request received')
+
+    wss.handleUpgrade(request, socket, head, (ws) => {
+      wss.emit('connection', ws, request)
+    })
+  }
+})
 
   expressApp.use('/api', buildApiRouter(wss))
 
-  expressApp.all('*', (req, res) => handle(req, res))
+  // Forward remaining requests to Next.js
+  expressApp.all('*', (req, res) => {
+    console.log('[NEXT] Forwarding to Next.js:', req.url)
+    handle(req, res)
+  })
+
+
+  wss.on('connection', (ws) => {
+    ws.send(JSON.stringify(deviceState))
+    console.log('[WS] Client connected', 'clients:', wss.clients.size)
+  })
 
   server.listen(port, hostname, async () => {
     console.log(`> GPD-4303S interface ready on http://${hostname === '0.0.0.0' ? 'localhost' : hostname}:${port}`)
@@ -406,6 +524,11 @@ nextApp.prepare().then(() => {
     server.close(() => process.exit(0))
   }
 
-  process.on('SIGINT', shutdown)
+  process.on('SIGINT', () => {
+   console.log('Shutting down, closing serial port...')
+   // e.g. if you have a `port` object from serialport:
+   // port.close(() => process.exit(0))
+   process.exit(0)
+} )
   process.on('SIGTERM', shutdown)
 })

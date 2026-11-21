@@ -103,6 +103,8 @@ export function PowerSupplyConsole() {
             onReconnect={() => void ps.reconnect()}
             onSetTracking={ps.setTrackingMode}
             onSetBeep={ps.setBeepEnabled}
+            onConnectManual={ps.connectManual}
+            onDisconnectManual={ps.disconnectManual}
           />
         )}
       </main>

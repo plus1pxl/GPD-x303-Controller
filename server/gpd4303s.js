@@ -9,7 +9,7 @@ const {
   validateMemorySlot,
 } = require('./validation')
 
-const BAUD_RATES = [115200, 57600, 9600]
+const BAUD_RATES = [9600, 57600, 115200]
 const IDN_PATTERN = /GPD-4303S/i
 
 class GPD4303S {
@@ -31,10 +31,14 @@ class GPD4303S {
     return this.serial.listPorts()
   }
 
-  async connect(path, baudRate) {
+async connect(path, baudRate) {
     await this.serial.connect(path, baudRate)
     try {
+      await new Promise((resolve) => setTimeout(resolve, 250))
+      
+      // Send REMOTE on connection
       await this.setRemote()
+      
       const idn = await this.identify()
       if (!IDN_PATTERN.test(idn)) {
         await this.serial.disconnect(true)
@@ -51,6 +55,7 @@ class GPD4303S {
   async disconnect() {
     try {
       if (this.serial.isConnected()) {
+        // Send LOCAL on intentional disconnect
         await this.setLocal()
       }
     } catch {
@@ -59,17 +64,23 @@ class GPD4303S {
     await this.serial.disconnect(true)
   }
 
-  async autoConnect(preferredPath) {
-    if (preferredPath) {
+async autoConnect(preferredPath) {
+    const targetPath = preferredPath || process.env.SERIAL_PORT
+    if (targetPath) {
+      console.log(`[AUTO-CONNECT] Attempting ${targetPath} with baud rates: ${BAUD_RATES.join(', ')}`)
       for (const baud of BAUD_RATES) {
         try {
-          const idn = await this.connect(preferredPath, baud)
-          return { path: preferredPath, baudRate: baud, identification: idn }
-        } catch {
-          await this.serial.disconnect(true)
+          console.log(`[AUTO-CONNECT] Trying baud rate ${baud}`)
+          const idn = await this.connect(targetPath, baud)
+          console.log(`[AUTO-CONNECT] SUCCESS! IDN: ${idn}`)
+          return { path: targetPath, baudRate: baud, identification: idn }
+        } catch (err) {
+          console.log(`[AUTO-CONNECT] Failed at ${baud}: ${err.message}`)
+          // Ensure port is fully closed before retry
+          try { await this.serial.disconnect(true) } catch {}
         }
       }
-      throw new Error(`Could not connect to GPD-4303S on ${preferredPath}`)
+      throw new Error(`Could not connect to GPD-4303S on ${targetPath}`)
     }
 
     const ports = await this.listPorts()
@@ -79,7 +90,7 @@ class GPD4303S {
           const idn = await this.connect(portInfo.path, baud)
           return { path: portInfo.path, baudRate: baud, identification: idn }
         } catch {
-          await this.serial.disconnect(true)
+          try { await this.serial.disconnect(true) } catch {}
         }
       }
     }
@@ -113,8 +124,13 @@ class GPD4303S {
   }
 
   async getStatus() {
-    const raw = await this.query('STATUS?')
-    return parseStatusByte(raw)
+    try {
+      const raw = await this.query('STATUS?', 2000) // Faster timeout during initial connect
+      return parseStatusByte(raw)
+    } catch (err) {
+      console.warn('[getStatus] Timeout, assuming status available')
+      return { output: false, tracking: 'independent', beep: false, ch1Mode: 'CV', ch2Mode: 'CV' }
+    }
   }
 
   async setVoltage(channel, voltage) {
@@ -204,19 +220,41 @@ class GPD4303S {
 
   /** Read full device state (settings + measurements + status). */
   async readFullState() {
-    const status = await this.getStatus()
+    let status
+    try {
+      status = await this.getStatus()
+    } catch (err) {
+      console.warn('[GPD4303S] Could not read status:', err.message)
+      return { error: await this.getError() }
+    }
+
     const channels = {}
 
     for (let ch = 1; ch <= 4; ch++) {
-      const setVoltage = await this.getVoltageSetting(ch)
-      const setCurrent = await this.getCurrentSetting(ch)
-      const voltage = await this.getOutputVoltage(ch)
-      const current = await this.getOutputCurrent(ch)
+      let setVoltage, setCurrent, voltage, current
+
+      // Try each query with error handling
+      try {
+        setVoltage = await this.getVoltageSetting(ch)
+      } catch (err) { console.warn(`[CH${ch}] VSET? failed:`, err.message) }
+
+      try {
+        setCurrent = await this.getCurrentSetting(ch)
+      } catch (err) { console.warn(`[CH${ch}] ISET? failed:`, err.message) }
+
+      try {
+        voltage = await this.getOutputVoltage(ch)
+      } catch (err) { console.warn(`[CH${ch}] VOUT? failed:`, err.message) }
+
+      try {
+        current = await this.getOutputCurrent(ch)
+      } catch (err) { console.warn(`[CH${ch}] IOUT? failed:`, err.message) }
+
       const entry = {
-        setVoltage: Number(setVoltage.toFixed(2)),
-        setCurrent: Number(setCurrent.toFixed(3)),
-        voltage: Number(voltage.toFixed(3)),
-        current: Number(current.toFixed(3)),
+        setVoltage: setVoltage !== undefined ? Number(setVoltage.toFixed(2)) : 0,
+        setCurrent: setCurrent !== undefined ? Number(setCurrent.toFixed(3)) : 0,
+        voltage: voltage !== undefined ? Number(voltage.toFixed(3)) : 0,
+        current: current !== undefined ? Number(current.toFixed(3)) : 0,
         output: status.output,
       }
       if (ch === 1) entry.mode = status.ch1Mode

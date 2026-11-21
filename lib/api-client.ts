@@ -90,6 +90,13 @@ export const api = {
   getConnection: () => apiFetch<ConnectionInfo>('/api/connection'),
   getDevice: () => apiFetch<DeviceInfo>('/api/device'),
   reconnect: () => apiFetch<DeviceState>('/api/reconnect', { method: 'POST' }),
+  getPorts: () => apiFetch<any[]>('/api/ports'),
+  connectManual: (path: string, baudRate: number) =>
+    apiFetch<DeviceState>('/api/connect', {
+      method: 'POST',
+      body: JSON.stringify({ path, baudRate }),
+    }),
+  disconnectManual: () => apiFetch<DeviceState>('/api/disconnect', { method: 'POST' }),
 
   setVoltage: (channel: number, voltage: number) =>
     apiFetch<{ setVoltage: number; setCurrent?: number }>(`/api/channel/${channel}/voltage`, {
@@ -142,28 +149,39 @@ export function createDeviceWebSocket(onMessage: (state: DeviceState) => void, o
   const connect = () => {
     if (closed) return
     const protocol = typeof window !== 'undefined' && window.location.protocol === 'https:' ? 'wss' : 'ws'
-    const host = typeof window !== 'undefined' ? window.location.host : 'localhost:3000'
-    ws = new WebSocket(`${protocol}://${host}/ws`)
+    const host = process.env.NEXT_PUBLIC_WS_HOST || 'localhost:3000'
+    const url = `${protocol}://${host}/ws`
+    console.log('[WS] Connecting to:', url, 'protocol:', protocol, 'env:', process.env.NEXT_PUBLIC_WS_HOST)
+    console.log('[WS] process.env available:', typeof process.env, 'keys:', typeof process.env === 'object' ? Object.keys(process.env).filter(k => k.startsWith('NEXT_PUBLIC')) : 'not an object')
+    ws = new WebSocket(url)
+    ws.binaryType = 'arraybuffer'
 
-    ws.onopen = () => onConnectionChange(true)
+    ws.onopen = () => {
+      console.log('[WS] Connected')
+      onConnectionChange(true)
+    }
+
+    ws.onerror = (err) => {
+      console.error('[WS] Error:', err)
+    }
 
     ws.onmessage = (event) => {
       try {
-        onMessage(JSON.parse(event.data) as DeviceState)
-      } catch {
-        // ignore malformed payloads
+        const state = JSON.parse(event.data) as DeviceState
+        console.log('[WS] Received state:', state.connected, state.channels)
+        onMessage(state)
+      } catch (err) {
+        console.error('[WS] Parse error:', err)
       }
     }
 
     ws.onclose = () => {
+      console.log('[WS] Closed')
       onConnectionChange(false)
       if (!closed) {
+        console.log('[WS] Retrying connection in 2s...')
         retryTimer = setTimeout(connect, 2000)
       }
-    }
-
-    ws.onerror = () => {
-      ws?.close()
     }
   }
 

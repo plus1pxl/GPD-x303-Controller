@@ -11,6 +11,8 @@ interface SettingsViewProps {
   onReconnect: () => void
   onSetTracking: (mode: 'independent' | 'series' | 'parallel') => void
   onSetBeep: (enabled: boolean) => void
+  onConnectManual?: (path: string, baudRate: number) => void
+  onDisconnectManual?: () => void
 }
 
 function Toggle({
@@ -71,17 +73,64 @@ export function SettingsView({
   onReconnect,
   onSetTracking,
   onSetBeep,
+  onConnectManual,
+  onDisconnectManual,
 }: SettingsViewProps) {
   const [connectionInfo, setConnectionInfo] = useState<ConnectionInfo | null>(null)
   const [deviceInfo, setDeviceInfo] = useState<DeviceInfo | null>(null)
+  const [ports, setPorts] = useState<{ path: string; manufacturer?: string; serialNumber?: string }[]>([])
+  const [selectedPort, setSelectedPort] = useState<string>('')
+  const [selectedBaudRate, setSelectedBaudRate] = useState<number>(9600)
+  const [connecting, setConnecting] = useState(false)
 
   useEffect(() => {
+    console.log('[Settings] Initializing settings, useLocalDemo:', useLocalDemo)
     if (useLocalDemo) return
-    void api.getConnection().then(setConnectionInfo).catch(() => {})
-    void api.getDevice().then(setDeviceInfo).catch(() => {})
+    void api.getConnection().then(setConnectionInfo).catch((err) => console.error('[Settings] Connection fetch failed:', err))
+    void api.getDevice().then(setDeviceInfo).catch((err) => console.error('[Settings] Device fetch failed:', err))
+    loadPorts()
   }, [connected, useLocalDemo])
 
   const trackingOn = tracking === 'series' || tracking === 'parallel'
+
+  const loadPorts = async () => {
+    console.log('[Settings] Loading ports, useLocalDemo:', useLocalDemo)
+    if (useLocalDemo) {
+      setPorts([])
+      return
+    }
+    try {
+      console.log('[Settings] Calling getPorts API...')
+      const portList = await (api as any).getPorts?.() || []
+      console.log('[Settings] Ports received:', portList)
+      setPorts(portList)
+    } catch (err) {
+      console.error('[Settings] Failed to load ports:', err)
+    }
+  }
+
+  const handleConnect = async () => {
+    if (!onConnectManual || !selectedPort) return
+    setConnecting(true)
+    try {
+      await onConnectManual(selectedPort, selectedBaudRate)
+    } catch (err) {
+      console.error('Connection failed:', err)
+      alert(`Connection failed: ${err.message}`)
+    } finally {
+      setConnecting(false)
+    }
+  }
+
+  const handleDisconnect = async () => {
+    if (!onDisconnectManual) return
+    try {
+      await onDisconnectManual()
+    } catch (err) {
+      console.error('Disconnect failed:', err)
+      alert(`Disconnect failed: ${err.message}`)
+    }
+  }
 
   return (
     <div className="mx-auto flex max-w-2xl flex-col gap-4">
@@ -91,15 +140,62 @@ export function SettingsView({
         </h2>
         <Row title="Serial link" desc={useLocalDemo ? 'Frontend demo — no hardware bridge' : 'USB serial to GPD-4303S'}>
           <div className="flex items-center gap-2">
-            <span className="font-mono text-xs text-muted-foreground">{connected ? 'CONNECTED' : 'OFFLINE'}</span>
+            <span className="font-mono text-xs" style={{ color: connected ? 'var(--primary)' : 'var(--destructive)' }}>
+              {connected ? 'CONNECTED' : 'OFFLINE'}
+            </span>
             {!useLocalDemo && (
-              <button
-                type="button"
-                onClick={onReconnect}
-                className="rounded-md border border-border bg-panel-raised px-3 py-1.5 font-mono text-xs uppercase tracking-wider active:bg-secondary"
-              >
-                Reconnect
-              </button>
+              <>
+                {!connected ? (
+                  <div className="flex flex-col items-end gap-2">
+                    {ports.length > 0 ? (
+                      <>
+                        <div className="flex gap-2">
+                          <select
+                            value={selectedPort}
+                            onChange={(e) => setSelectedPort(e.target.value)}
+                            className="rounded border border-border bg-bezel px-2 py-1 text-xs font-mono"
+                          >
+                            <option value="">Select port...</option>
+                            {ports.map((p) => (
+                              <option key={p.path} value={p.path}>
+                                {p.path}
+                                {p.manufacturer ? ` · ${p.manufacturer}` : ''}
+                              </option>
+                            ))}
+                          </select>
+                          <select
+                            value={selectedBaudRate}
+                            onChange={(e) => setSelectedBaudRate(Number(e.target.value))}
+                            className="rounded border border-border bg-bezel px-2 py-1 text-xs font-mono"
+                          >
+                            <option value={115200}>115200</option>
+                            <option value={57600}>57600</option>
+                            <option value={9600}>9600</option>
+                          </select>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={handleConnect}
+                          disabled={!selectedPort || connecting}
+                          className="rounded border border-primary bg-primary/10 px-3 py-1 text-xs font-mono uppercase tracking-wider active:bg-primary/20 disabled:opacity-50"
+                        >
+                          {connecting ? 'Connecting...' : 'Connect'}
+                        </button>
+                      </>
+                    ) : (
+                      <span className="text-xs text-muted-foreground">No ports available</span>
+                    )}
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={handleDisconnect}
+                    className="rounded border border-border bg-panel-raised px-3 py-1.5 font-mono text-xs uppercase tracking-wider active:bg-secondary"
+                  >
+                    Disconnect
+                  </button>
+                )}
+              </>
             )}
           </div>
         </Row>
@@ -132,7 +228,7 @@ export function SettingsView({
             ['Model', deviceInfo?.model ?? 'GPD-4303S'],
             ['IDN', deviceInfo?.identification ?? (useLocalDemo ? 'Demo mode' : '—')],
             ['Serial port', connectionInfo?.port ?? deviceInfo?.port ?? '—'],
-            ['Baud rate', String(connectionInfo?.baudRate ?? deviceInfo?.baudRate ?? '9600')],
+            ['Baud rate', String(connectionInfo?.baudRate ?? deviceInfo?.baudRate ?? selectedBaudRate)],
           ].map(([k, v]) => (
             <div key={k} className="rounded-md border border-border bg-bezel px-3 py-2 panel-inset">
               <dt className="text-[10px] uppercase tracking-widest text-muted-foreground">{k}</dt>
