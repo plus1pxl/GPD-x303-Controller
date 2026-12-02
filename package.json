@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "dev": "next dev",
+    "dev": "node server/index.js",
     "dev:server": "node server/index.js",
     "dev:demo": "cross-env DEMO_MODE=1 next dev",
     "dev:demo:server": "cross-env DEMO_MODE=1 node server/index.js",

@@ -39,8 +39,8 @@ function uid(prefix = 'p') {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`
 }
 
-function stepMeasurement(ch: Channel): Channel {
-  if (!ch.output) {
+function stepMeasurement(ch: Channel, masterOutputOn: boolean): Channel {
+  if (!masterOutputOn) {
     return { ...ch, voltage: 0, current: 0 }
   }
 
@@ -52,7 +52,7 @@ function stepMeasurement(ch: Channel): Channel {
     return {
       ...ch,
       current: Number(current.toFixed(3)),
-      voltage: Number(voltage.toFixed(2)),
+      voltage: Number(voltage.toFixed(3)),
     }
   }
 
@@ -64,7 +64,7 @@ function stepMeasurement(ch: Channel): Channel {
   return {
     ...ch,
     current: Number(current.toFixed(3)),
-    voltage: Number(ch.setVoltage.toFixed(2)),
+    voltage: Number(ch.setVoltage.toFixed(3)),
   }
 }
 
@@ -98,6 +98,7 @@ export function usePowerSupply() {
   ])
   const [connected, setConnected] = useState(false)
   const [wsConnected, setWsConnected] = useState(false)
+  const [masterOutput, setMasterOutputState] = useState(false)
   const [tracking, setTracking] = useState<'independent' | 'series' | 'parallel'>('independent')
   const [beep, setBeep] = useState(false)
   const [presets, setPresets] = useState<Preset[]>(defaultPresets)
@@ -144,6 +145,15 @@ export function usePowerSupply() {
     console.log('[usePowerSupply] useLocalDemo:', useLocalDemo, 'env:', process.env.NEXT_PUBLIC_DEMO_MODE)
     if (useLocalDemo) return
 
+    api.getStatus()
+      .then((state) => {
+        setConnected(state.connected)
+        setTracking(state.tracking)
+        setBeep(state.beep)
+        setChannels((prev) => applyDeviceState(state, prev))
+      })
+      .catch((err) => handleApiError(err, 'Backend unreachable'))
+
     const dispose = createDeviceWebSocket(
       (state) => {
         console.log('[usePowerSupply WS callback] State received:', state)
@@ -169,14 +179,14 @@ export function usePowerSupply() {
     )
 
     return dispose
-  }, [useLocalDemo])
+  }, [useLocalDemo, handleApiError])
 
   // Local demo telemetry loop.
-  useEffect(() => {
+useEffect(() => {
     if (!useLocalDemo || !connected) return
     const timer = setInterval(() => {
       setChannels((prev) => {
-        const next = prev.map(stepMeasurement)
+        const next = prev.map((ch) => stepMeasurement(ch, masterOutput))
         setTelemetry((t) => {
           const sample: TelemetrySample = {
             t: Date.now(),
@@ -189,11 +199,13 @@ export function usePowerSupply() {
       })
     }, 500)
     return () => clearInterval(timer)
-  }, [useLocalDemo, connected])
+  }, [useLocalDemo, connected, masterOutput])
 
   // Initial connection status for local demo.
   useEffect(() => {
+    console.log('[usePowerSupply] Initial check - useLocalDemo:', useLocalDemo, 'env.NEXT_PUBLIC_DEMO_MODE:', process.env.NEXT_PUBLIC_DEMO_MODE)
     if (useLocalDemo) {
+      console.log('[usePowerSupply] Setting connected=true for demo mode')
       setConnected(true)
     }
   }, [useLocalDemo])
@@ -220,7 +232,7 @@ export function usePowerSupply() {
                 makeHistory(
                   id,
                   'Current limit derated',
-                  `Capped to ${result.setCurrent.toFixed(2)} A at ${setVoltage.toFixed(2)} V`,
+                  `Capped to ${result.setCurrent.toFixed(3)} A at ${setVoltage.toFixed(3)} V`,
                   'warn',
                 ),
               )
@@ -236,7 +248,7 @@ export function usePowerSupply() {
       }
 
       if (patch.setVoltage !== undefined) {
-        log(makeHistory(id, 'Set voltage', `${setVoltage.toFixed(2)} V`))
+        log(makeHistory(id, 'Set voltage', `${setVoltage.toFixed(3)} V`))
       }
       if (patch.setCurrent !== undefined) {
         const rejected = requestedI > currentCeiling + 0.001
@@ -245,8 +257,8 @@ export function usePowerSupply() {
             id,
             'Set current limit',
             rejected
-              ? `${setCurrent.toFixed(2)} A (max ${currentCeiling.toFixed(2)} A at ${setVoltage.toFixed(2)} V)`
-              : `${setCurrent.toFixed(2)} A`,
+              ? `${setCurrent.toFixed(3)} A (max ${currentCeiling.toFixed(3)} A at ${setVoltage.toFixed(3)} V)`
+              : `${setCurrent.toFixed(3)} A`,
             rejected ? 'warn' : 'info',
           ),
         )
@@ -254,26 +266,36 @@ export function usePowerSupply() {
     },
     [useLocalDemo, log, handleApiError],
   )
-
+  
+  
   const setMasterOutput = useCallback(
     async (enabled: boolean) => {
-      if (useLocalDemo) {
-        setChannels((prev) =>
-          prev.map((c) => ({
-            ...c,
-            output: enabled,
-            voltage: enabled ? c.voltage : 0,
-            current: enabled ? c.current : 0,
-          })),
-        )
-      } else {
+      // Optimistically update local state immediately for instant UI feedback
+      setMasterOutputState(enabled)
+      setChannels((prev) =>
+        prev.map((c) => ({
+          ...c,
+          output: enabled,
+        }))
+      )
+
+      if (!useLocalDemo) {
         try {
           await api.setOutput(enabled)
         } catch (err) {
           handleApiError(err, 'Output control failed')
+          // Revert local state on error
+          setMasterOutputState(!enabled)
+          setChannels((prev) =>
+            prev.map((c) => ({
+              ...c,
+              output: !enabled,
+            }))
+          )
           return
         }
       }
+      
       log(
         makeHistory(
           'ALL',
@@ -287,9 +309,8 @@ export function usePowerSupply() {
   )
 
   const toggleOutput = useCallback(() => {
-    const anyOn = channelsRef.current.some((c) => c.output)
-    void setMasterOutput(!anyOn)
-  }, [setMasterOutput])
+    void setMasterOutput(!masterOutput)
+  }, [masterOutput, setMasterOutput])
 
   const emergencyOff = useCallback(() => {
     void setMasterOutput(false)
@@ -441,14 +462,14 @@ export function usePowerSupply() {
 
   const connectManual = useCallback(async (path: string, baudRate: number) => {
     if (useLocalDemo) {
-      log(makeHistory('ALL', 'Connection failed', 'Manual connect not available in demo mode', 'error'))
+      log(makeHistory('ALL', 'Connection failed', 'Manual connect not available in demo mode', 'danger'))
       throw new Error('Manual connect not available in demo mode')
     }
     try {
       log(makeHistory('ALL', 'Manual connect', `Connecting to ${path} @ ${baudRate} bps`, 'info'))
       const state = await api.connectManual(path, baudRate)
       setConnected(state.connected)
-      log(makeHistory('ALL', 'Connected', `Successfully connected to ${path}`, 'success'))
+      log(makeHistory('ALL', 'Connected', `Successfully connected to ${path}`, 'info'))
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err)
       handleApiError(err, 'Connection failed')
@@ -506,8 +527,7 @@ export function usePowerSupply() {
     [useLocalDemo, log, handleApiError],
   )
 
-  const totalPower = channels.reduce((sum, c) => sum + (c.output ? c.voltage * c.current : 0), 0)
-  const anyOutputOn = channels.some((c) => c.output)
+  const totalPower = channels.reduce((sum, c) => sum + (masterOutput ? c.voltage * c.current : 0), 0)
 
   return {
     channels,
@@ -519,7 +539,7 @@ export function usePowerSupply() {
     beep,
     presets,
     totalPower,
-    anyOutputOn,
+    masterOutput,
     useLocalDemo,
     setChannel,
     toggleOutput,

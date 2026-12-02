@@ -98,7 +98,7 @@ export function TelemetryGraph({ telemetry, channels }: TelemetryGraphProps) {
           </text>
 
           {channels.map((c, i) =>
-            visible[c.id] && c.output ? (
+            visible[c.id] ? (
               <path
                 key={c.id}
                 d={pathFor(i)}

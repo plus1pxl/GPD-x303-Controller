@@ -74,11 +74,13 @@ npm install
 
 ## Running
 
-Development:
+Development (UI, API, and serial link in one process):
 
 ```bash
 npm run dev
 ```
+
+Open the URL printed by the server (http://localhost:3000). Do not start a second `next dev` terminal — that serves a page that cannot reach the serial process.
 
 Production:
 

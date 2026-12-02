@@ -1,6 +1,6 @@
 'use client'
 
-import { Power } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { AnalogAmmeter } from './analog-ammeter'
 import { DigitalReadout } from './digital-readout'
 import { SetControl } from './set-control'
@@ -11,19 +11,41 @@ interface ChannelPanelProps {
   channel: Channel
   accent: string
   onSet: (patch: { setVoltage?: number; setCurrent?: number }) => void
-  onToggleOutput: () => void
   masterOutput: boolean
+  effectiveMode?: ChannelMode // Shared mode from grouped channels (4<-2, 3<-1)
 }
 
-export function ChannelPanel({ channel, accent, onSet, onToggleOutput, masterOutput }: ChannelPanelProps) {
+export function ChannelPanel({ channel, accent, onSet, masterOutput, effectiveMode }: ChannelPanelProps) {
   const power = masterOutput ? channel.voltage * channel.current : 0
   const nearLimit = masterOutput && channel.current >= channel.setCurrent * 0.9
-  const showMode = channel.id <= 2
-
+  const displayMode = effectiveMode ?? channel.mode
+  const [liveCurrentLimit, setLiveCurrentLimit] = useState(channel.setCurrent)
+  const isHoldingRef = useRef(false)
   const spec = CHANNEL_LIMITS[channel.id]
   const currentCeiling = spec.maxCurrentAt(channel.setVoltage)
   const derated = currentCeiling < spec.currentMax
 
+  const handleVoltageChange = useCallback((v: number) => {
+    onSet({ setVoltage: v })
+  }, [onSet])
+
+const handleCurrentLimitLive = useCallback((v: number) => {
+    isHoldingRef.current = true // Lock backend updates during hold
+    setLiveCurrentLimit(v)
+  }, [])
+
+  const handleCurrentLimitChange = useCallback((v: number) => {
+    isHoldingRef.current = false // Release lock on release
+    onSet({ setCurrent: v })
+  }, [onSet])
+
+  useEffect(() => {
+    // Only sync from backend broadcast/poll when NOT actively holding the button
+    if (!isHoldingRef.current) {
+      setLiveCurrentLimit(channel.setCurrent)
+    }
+  }, [channel.setCurrent])
+  
   return (
     <section
       className="flex flex-col gap-4 rounded-xl border border-border bg-card p-4 panel-inset"
@@ -49,16 +71,16 @@ export function ChannelPanel({ channel, accent, onSet, onToggleOutput, masterOut
           </div>
         </div>
 
-        {showMode && <ModeBadge mode={channel.mode} active={masterOutput} />}
+        <ModeBadge mode={displayMode} active={masterOutput} />
       </header>
 
-      {showMode && <ModeBanner mode={channel.mode} active={masterOutput} />}
+      <ModeBanner mode={displayMode} active={masterOutput} />
 
       {/* Gauge */}
       <div className="rounded-lg border border-border bg-bezel px-2 pt-2 panel-inset">
         <AnalogAmmeter
           value={channel.current}
-          limit={channel.setCurrent}
+          limit={liveCurrentLimit} // Use live state here so redline moves instantly
           accent={accent}
           active={masterOutput}
         />
@@ -67,7 +89,7 @@ export function ChannelPanel({ channel, accent, onSet, onToggleOutput, masterOut
       {/* Digital readouts */}
       <div className="grid grid-cols-3 gap-2">
         <DigitalReadout
-          value={masterOutput ? channel.voltage.toFixed(2) : '--.--'}
+          value={masterOutput ? channel.voltage.toFixed(3) : '--.--'}
           unit="V"
           label="Voltage"
           active={masterOutput}
@@ -81,14 +103,14 @@ export function ChannelPanel({ channel, accent, onSet, onToggleOutput, masterOut
           tone={nearLimit ? 'neutral' : 'primary'}
         />
         <DigitalReadout
-          value={masterOutput ? power.toFixed(2) : '--.--'}
+          value={masterOutput ? power.toFixed(3) : '--.--'}
           unit="W"
           label="Power"
           active={masterOutput}
         />
       </div>
 
-      {/* Set controls */}
+{/* Set controls */}
       <div className="grid gap-4">
         <SetControl
           label="Set Voltage"
@@ -98,7 +120,7 @@ export function ChannelPanel({ channel, accent, onSet, onToggleOutput, masterOut
           max={spec.voltageMax}
           step={0.1}
           accent={accent}
-          onChange={(v) => onSet({ setVoltage: v })}
+          onChange={handleVoltageChange}
         />
         <div className="flex flex-col gap-1">
           <SetControl
@@ -109,31 +131,16 @@ export function ChannelPanel({ channel, accent, onSet, onToggleOutput, masterOut
             max={currentCeiling}
             step={0.05}
             accent={accent}
-            onChange={(v) => onSet({ setCurrent: v })}
+            onLiveChange={handleCurrentLimitLive}
+            onChange={handleCurrentLimitChange}
           />
           {derated && (
-            <p className="font-mono text-[10px] leading-tight text-[var(--cc)]">
+            <p className="font-mono text-[10px] leading-tight text-cc">
               Derated to {currentCeiling.toFixed(1)} A max above 5 V
             </p>
           )}
         </div>
       </div>
-
-      {/* Output toggle */}
-      <button
-        type="button"
-        onClick={onToggleOutput}
-        aria-pressed={masterOutput}
-        className={`flex h-14 items-center justify-center gap-2 rounded-lg border font-mono text-sm font-semibold uppercase tracking-widest transition-colors ${
-          masterOutput
-            ? 'border-transparent text-primary-foreground'
-            : 'border-border bg-panel-raised text-muted-foreground active:bg-secondary'
-        }`}
-        style={masterOutput ? { background: accent } : undefined}
-      >
-        <Power className="h-5 w-5" />
-        {masterOutput ? 'Output On' : 'Output Off'}
-      </button>
     </section>
   )
 }
@@ -147,7 +154,7 @@ function ModeBadge({ mode, active }: { mode: ChannelMode; active: boolean }) {
         color: active ? color : 'oklch(0.6 0.008 250)',
         boxShadow: active ? `inset 0 0 0 1px ${color}` : 'none',
       }}
-      title={mode === 'CV' ? 'Constant Voltage (reported by PSU)' : 'Constant Current (reported by PSU)'}
+      title={mode === 'CV' ? 'Constant Voltage' : 'Constant Current'}
       aria-label={`Operating mode ${mode}`}
     >
       {mode}

@@ -12,6 +12,56 @@ const {
 const BAUD_RATES = [9600, 57600, 115200]
 const IDN_PATTERN = /GPD-4303S/i
 
+const CHANNELS = [1, 2, 3, 4]
+
+// Read once on connect (and after memory recall): setpoints
+// Response order == command order: VSET1-4, ISET1-4
+const SETPOINT_COMMANDS = [
+  ...CHANNELS.map((ch) => `VSET${ch}?`),
+  ...CHANNELS.map((ch) => `ISET${ch}?`),
+]
+
+// Read on every poll: measurements (STATUS? is sent separately)
+// Response order == command order: VOUT1-4, IOUT1-4
+const MEASUREMENT_COMMANDS = [
+  ...CHANNELS.map((ch) => `VOUT${ch}?`),
+  ...CHANNELS.map((ch) => `IOUT${ch}?`),
+]
+
+function parseNumericLines(lines, expected) {
+  const values = lines.map((line) => Number.parseFloat(String(line).replace(/[^0-9.\-]/g, '')))
+  if (values.length < expected || values.some((v) => Number.isNaN(v))) {
+    throw new Error(`Expected ${expected} numeric values, got ${JSON.stringify(lines)}`)
+  }
+  return values
+}
+
+/** Parse the 8 setpoint response lines (VSET1-4, ISET1-4). */
+function parseSetpoints(lines) {
+  const v = parseNumericLines(lines, SETPOINT_COMMANDS.length)
+  const channels = {}
+  CHANNELS.forEach((ch, i) => {
+    channels[String(ch)] = { setVoltage: v[i], setCurrent: v[4 + i] }
+  })
+  return channels
+}
+
+/** Parse STATUS? plus the 8 measurement response lines (VOUT1-4, IOUT1-4). */
+function parseMeasurements(statusRaw, lines) {
+  const status = parseStatusByte(String(statusRaw).replace(/[^01]/g, '').slice(-8))
+  const v = parseNumericLines(lines, MEASUREMENT_COMMANDS.length)
+  const channels = {}
+  CHANNELS.forEach((ch, i) => {
+    channels[String(ch)] = {
+      voltage: v[i],
+      current: v[4 + i],
+      output: status.output,
+      mode: ch === 1 ? status.ch1Mode : ch === 2 ? status.ch2Mode : undefined,
+    }
+  })
+  return { output: status.output, tracking: status.tracking, beep: status.beep, channels }
+}
+
 class GPD4303S {
   /**
    * @param {{ path?: string, baudRate?: number, debug?: boolean }} options
@@ -101,8 +151,12 @@ async autoConnect(preferredPath) {
     return this.serial.sendCommand(command, false)
   }
 
-  async query(command) {
-    return this.serial.query(command)
+  async query(command, timeoutMs) {
+    return this.serial.query(command, timeoutMs)
+  }
+
+  async queryLines(command, expectedLines, timeoutMs) {
+    return this.serial.queryLines(command, expectedLines, timeoutMs)
   }
 
   async identify() {
@@ -122,7 +176,7 @@ async autoConnect(preferredPath) {
     this.lastError = raw
     return raw
   }
-
+/* 
   async getStatus() {
     try {
       const raw = await this.query('STATUS?', 2000) // Faster timeout during initial connect
@@ -132,7 +186,7 @@ async autoConnect(preferredPath) {
       return { output: false, tracking: 'independent', beep: false, ch1Mode: 'CV', ch2Mode: 'CV' }
     }
   }
-
+ */
   async setVoltage(channel, voltage) {
     const ch = parseChannel(channel)
     const v = validateVoltage(ch, voltage)
@@ -218,89 +272,44 @@ async autoConnect(preferredPath) {
     return s
   }
 
-  /** Read full device state (settings + measurements + status). */
-  async readFullState() {
-    let status
-    try {
-      status = await this.getStatus()
-    } catch (err) {
-      console.warn('[GPD4303S] Could not read status:', err.message)
-      return { error: await this.getError() }
-    }
-
-    const channels = {}
-
-    for (let ch = 1; ch <= 4; ch++) {
-      let setVoltage, setCurrent, voltage, current
-
-      // Try each query with error handling
-      try {
-        setVoltage = await this.getVoltageSetting(ch)
-      } catch (err) { console.warn(`[CH${ch}] VSET? failed:`, err.message) }
-
-      try {
-        setCurrent = await this.getCurrentSetting(ch)
-      } catch (err) { console.warn(`[CH${ch}] ISET? failed:`, err.message) }
-
-      try {
-        voltage = await this.getOutputVoltage(ch)
-      } catch (err) { console.warn(`[CH${ch}] VOUT? failed:`, err.message) }
-
-      try {
-        current = await this.getOutputCurrent(ch)
-      } catch (err) { console.warn(`[CH${ch}] IOUT? failed:`, err.message) }
-
-      const entry = {
-        setVoltage: setVoltage !== undefined ? Number(setVoltage.toFixed(2)) : 0,
-        setCurrent: setCurrent !== undefined ? Number(setCurrent.toFixed(3)) : 0,
-        voltage: voltage !== undefined ? Number(voltage.toFixed(3)) : 0,
-        current: current !== undefined ? Number(current.toFixed(3)) : 0,
-        output: status.output,
-      }
-      if (ch === 1) entry.mode = status.ch1Mode
-      if (ch === 2) entry.mode = status.ch2Mode
-      channels[String(ch)] = entry
-    }
-
-    return {
-      connected: true,
-      model: this.model,
-      identification: this.identification,
-      port: this.serial.path,
-      baudRate: this.serial.baudRate,
-      channels,
-      output: status.output,
-      tracking: status.tracking,
-      beep: status.beep,
-    }
+  /** Poll 1: setpoints (VSET/ISET, all channels). Run on connect and after memory recall. */
+  async pollSetpoints() {
+    const lines = await this.queryLines(SETPOINT_COMMANDS.join('\r'), SETPOINT_COMMANDS.length, 3000)
+    return parseSetpoints(lines)
   }
 
-  /** Poll live telemetry sequentially (VOUT/IOUT + STATUS). */
-  async pollTelemetry() {
-    const status = await this.getStatus()
+  /** Poll 2: STATUS? plus measurements (VOUT/IOUT, all channels). Run on every poll tick. */
+  async pollMeasurements() {
+    const statusRaw = await this.query('STATUS?', 1000)
+    const lines = await this.queryLines(MEASUREMENT_COMMANDS.join('\r'), MEASUREMENT_COMMANDS.length, 3000)
+    return { connected: true, demo: false, ...parseMeasurements(statusRaw, lines) }
+  }
+
+  /** Full state read used by index.js after connect / memory recall: both polls, merged. */
+  async readFullState() {
+    const setpoints = await this.pollSetpoints()
+    const measurements = await this.pollMeasurements()
     const channels = {}
-
-    for (let ch = 1; ch <= 4; ch++) {
-      const voltage = await this.getOutputVoltage(ch)
-      const current = await this.getOutputCurrent(ch)
-      const entry = {
-        voltage: Number(voltage.toFixed(3)),
-        current: Number(current.toFixed(3)),
-        output: status.output,
-      }
-      if (ch === 1) entry.mode = status.ch1Mode
-      if (ch === 2) entry.mode = status.ch2Mode
-      channels[String(ch)] = entry
+    for (const ch of CHANNELS) {
+      channels[String(ch)] = { ...setpoints[String(ch)], ...measurements.channels[String(ch)] }
     }
+    return { ...measurements, channels }
+  }
 
-    return {
-      connected: true,
-      channels,
-      output: status.output,
-      tracking: status.tracking,
-      beep: status.beep,
+  /** Store setpoint locally for immediate UI feedback (without round-trip). */
+  cacheSetpoint(channel, voltage, current) {
+    const ch = parseChannel(channel)
+    if (this.serial._lastSetVoltage) {
+      this.serial._lastSetVoltage[ch] = voltage
+    } else {
+      this.serial._lastSetVoltage = { [ch]: voltage }
+    }
+    if (this.serial._lastSetCurrent) {
+      this.serial._lastSetCurrent[ch] = current
+    } else {
+      this.serial._lastSetCurrent = { [ch]: current }
     }
   }
 }
 
-module.exports = { GPD4303S, BAUD_RATES }
+module.exports = { GPD4303S, BAUD_RATES, parseSetpoints, parseMeasurements }

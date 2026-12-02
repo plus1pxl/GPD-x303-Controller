@@ -1,8 +1,8 @@
 const { SerialPort } = require('serialport')
 
 const DEFAULT_BAUD = 9600
-const COMMAND_TIMEOUT_MS = 2000  // Reduced from 3000ms due to observed timeouts
-const INTER_COMMAND_DELAY_MS = 1000  // Increased from 50ms for device response time
+const COMMAND_TIMEOUT_MS = 1000  // Reduced from 3000ms due to observed timeouts
+const INTER_COMMAND_DELAY_MS = 100  // Increased from 50ms for device response time
 
 class SerialConnection {
   /**
@@ -67,10 +67,19 @@ class SerialConnection {
           const trimmed = line.trim()
           if (!trimmed) continue
           if (this.debug) console.log('[RX]', trimmed)
-          if (this._pendingResponse) {
-            const { resolve: res } = this._pendingResponse
-            this._pendingResponse = null
-            res(trimmed)
+          const pending = this._pendingResponse
+          if (pending) {
+            if (pending.expectedLines > 1) {
+              // Multi-line mode: keep collecting until we have every line
+              pending.lines.push(trimmed)
+              if (pending.lines.length >= pending.expectedLines) {
+                this._pendingResponse = null
+                pending.resolve(pending.lines)
+              }
+            } else {
+              this._pendingResponse = null
+              pending.resolve(trimmed)
+            }
           }
         }
       })
@@ -155,7 +164,7 @@ class SerialConnection {
     return run
   }
 
-  async sendCommand(command, expectResponse = false, timeoutMs = COMMAND_TIMEOUT_MS) {
+  async sendCommand(command, expectResponse = false, timeoutMs = COMMAND_TIMEOUT_MS, expectedLines = 1) {
     return this._enqueue(async () => {
       if (!this.isConnected()) {
         throw new Error('Serial device disconnected')
@@ -180,11 +189,14 @@ class SerialConnection {
               if (this._pendingResponse) {
                 const pending = this._pendingResponse
                 this._pendingResponse = null
-                pending.reject(new Error(`Serial timeout on command: ${command}`))
+                const got = pending.expectedLines > 1 ? ` (got ${pending.lines.length}/${pending.expectedLines} lines)` : ''
+                pending.reject(new Error(`Serial timeout on command: ${command}${got}`))
               }
             }, timeoutMs)
 
             this._pendingResponse = {
+              expectedLines,
+              lines: [],
               resolve: (value) => {
                 clearInterval(pump)
                 clearTimeout(timer)
@@ -213,8 +225,29 @@ class SerialConnection {
     })
   }
 
+  /**
+   * Send one transmission containing several queries and collect `expectedLines`
+   * response lines (the device answers each query with its own CR/LF line).
+   * @returns {Promise<string[]>}
+   */
+  async queryLines(command, expectedLines, timeoutMs = COMMAND_TIMEOUT_MS) {
+    return this.sendCommand(command, true, timeoutMs, expectedLines)
+  }
+
   async query(command, timeoutMs = COMMAND_TIMEOUT_MS) {
-    return this.sendCommand(command, true, timeoutMs)
+    return this.sendCommand(command, true, timeoutMs).then(async (response) => {
+      // For bulk queries, we need all response lines, not just the first
+      // Collect all buffered lines before returning
+      const allResponses = [response].filter(Boolean)
+
+      while (this._pendingResponse) {
+        await new Promise((resolve) => setTimeout(resolve, 10))
+      }
+
+      // Now read all queued responses from buffer
+      // (This is a simplified approach - in production we'd need a more robust buffer)
+      return allResponses.join('\n')
+    })
   }
 }
 

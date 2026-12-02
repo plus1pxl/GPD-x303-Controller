@@ -1,11 +1,12 @@
 'use client'
 
-import { Activity, OctagonX, Wifi, WifiOff } from 'lucide-react'
+import { Activity, OctagonX, Power, Wifi, WifiOff } from 'lucide-react'
 
 interface StatusBarProps {
   connected: boolean
   totalPower: number
-  activeChannels: number
+  masterOutput: boolean
+  onToggleMasterOutput: () => void
   onEmergencyOff: () => void
   onToggleConnection: () => void
   onOpenTelemetry: () => void
@@ -14,7 +15,8 @@ interface StatusBarProps {
 export function StatusBar({
   connected,
   totalPower,
-  activeChannels,
+  masterOutput,
+  onToggleMasterOutput,
   onEmergencyOff,
   onToggleConnection,
   onOpenTelemetry,
@@ -35,7 +37,7 @@ export function StatusBar({
           </div>
         </div>
 
-{/* Connection */}
+        {/* Connection */}
         <button
           type="button"
           onClick={onToggleConnection}
@@ -60,6 +62,21 @@ export function StatusBar({
           />
         </button>
 
+        {/* Master Output Toggle (Persistent across all pages) */}
+        <button
+          type="button"
+          onClick={onToggleMasterOutput}
+          aria-pressed={masterOutput}
+          className={`flex h-10 items-center gap-2 rounded-md border px-4 font-mono text-xs font-bold uppercase tracking-widest transition-colors ${
+            masterOutput
+              ? 'border-emerald-500/50 bg-emerald-600 text-white shadow-[0_0_12px_rgba(16,185,129,0.4)]'
+              : 'border-red-500/50 bg-red-600 text-white shadow-[0_0_12px_rgba(239,68,68,0.4)]'
+          }`}
+        >
+          <Power className="h-4 w-4" />
+          <span>{masterOutput ? 'OUTPUT IS ON' : 'OUTPUT IS OFF'}</span>
+        </button>
+
         <div className="ml-auto flex items-center gap-3">
           {/* Total power */}
           <div className="flex h-10 items-center gap-3 rounded-md border border-border bg-bezel px-4 panel-inset">
@@ -69,14 +86,11 @@ export function StatusBar({
               </span>
               <div className="flex items-baseline gap-1">
                 <span className="font-mono text-xl font-medium tabular-nums text-readout readout-glow">
-                  {totalPower.toFixed(2)}
+                  {totalPower.toFixed(3)}
                 </span>
                 <span className="font-mono text-xs text-muted-foreground">W</span>
               </div>
             </div>
-            <span className="font-mono text-[10px] text-muted-foreground">
-              {activeChannels > 0 ? 'MASTER ON' : 'ALL OFF'}
-            </span>
           </div>
 
           {/* Telemetry quick-open */}
@@ -88,17 +102,6 @@ export function StatusBar({
           >
             <Activity className="h-4 w-4 text-primary" />
             <span className="font-mono text-xs">Telemetry</span>
-          </button>
-
-          {/* Emergency OFF */}
-          <button
-            type="button"
-            onClick={onEmergencyOff}
-            className="flex h-12 items-center gap-2 rounded-md border-2 border-destructive/70 bg-destructive/15 px-4 font-mono text-sm font-bold uppercase tracking-widest text-destructive active:bg-destructive active:text-destructive-foreground"
-          >
-            <OctagonX className="h-5 w-5" />
-            <span className="hidden sm:inline">Emergency Off</span>
-            <span className="sm:hidden">Off</span>
           </button>
         </div>
       </div>

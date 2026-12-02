@@ -38,7 +38,7 @@ function clampChannelSettings(channel, setVoltage, setCurrent) {
   const currentCeiling = spec.maxCurrentAt(v)
   const i = Math.max(0, Math.min(Number(setCurrent), currentCeiling))
   return {
-    setVoltage: Number(v.toFixed(2)),
+    setVoltage: Number(v.toFixed(3)),
     setCurrent: Number(i.toFixed(3)),
     currentCeiling,
   }
@@ -53,7 +53,7 @@ function validateVoltage(channel, voltage) {
   if (v < spec.voltageMin || v > spec.voltageMax) {
     throw new Error(`Invalid CH${channel} voltage: must be ${spec.voltageMin}–${spec.voltageMax} V`)
   }
-  return Number(v.toFixed(2))
+  return Number(v.toFixed(3))
 }
 
 function validateCurrent(channel, current, voltageContext) {

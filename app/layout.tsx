@@ -34,14 +34,10 @@ export default function RootLayout({
 }: Readonly<{
   children: React.ReactNode
 }>) {
+
   return (
     <html lang="en" className={`${geistSans.variable} ${geistMono.variable} bg-background`}>
       <body className="font-sans antialiased">
-        {/* Debug: visible test element to prove code runs */}
-        <div style={{ padding: '10px', background: 'red', color: 'white' }}>
-          APP DEBUG: {typeof window !== 'undefined' ? 'Window loaded' : 'Server-side only'} - LOADED
-        </div>
-
         {children}
         {process.env.NODE_ENV === 'production' && <Analytics />}
       </body>

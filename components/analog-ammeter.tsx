@@ -1,6 +1,6 @@
 'use client'
 
-import { useId } from 'react'
+import { useId, useEffect, useState } from 'react'
 import { CURRENT_MAX } from '@/lib/types'
 
 interface AnalogAmmeterProps {
@@ -15,12 +15,10 @@ interface AnalogAmmeterProps {
 const CX = 100
 const CY = 112
 const R = 86
-const START_ANGLE = 165 // value = 0
-const END_ANGLE = 15 // value = CURRENT_MAX
+const START_ANGLE = 165 
+const END_ANGLE = 15 
 const SWEEP = START_ANGLE - END_ANGLE
 
-/** Polar point on the gauge arc (SVG coords, arc sits on top).
- *  Rounded to 3 decimals so server and client serialize identical strings. */
 function polar(r: number, angleDeg: number) {
   const a = (angleDeg * Math.PI) / 180
   return {
@@ -34,28 +32,48 @@ function valueToAngle(v: number) {
   return START_ANGLE - f * SWEEP
 }
 
-/** Arc path between two current values along the scale radius. */
 function arcPath(fromValue: number, toValue: number, radius: number) {
   const a0 = valueToAngle(fromValue)
   const a1 = valueToAngle(toValue)
   const p0 = polar(radius, a0)
   const p1 = polar(radius, a1)
   const largeArc = Math.abs(a0 - a1) > 180 ? 1 : 0
-  // Sweep flag 1 => clockwise in SVG's y-down space (left → right along the top)
-  return `M ${p0.x.toFixed(2)} ${p0.y.toFixed(2)} A ${radius} ${radius} 0 ${largeArc} 1 ${p1.x.toFixed(2)} ${p1.y.toFixed(2)}`
+  return `M ${p0.x.toFixed(3)} ${p0.y.toFixed(3)} A ${radius} ${radius} 0 ${largeArc} 1 ${p1.x.toFixed(3)} ${p1.y.toFixed(3)}`
 }
 
 export function AnalogAmmeter({ value, limit, accent, active }: AnalogAmmeterProps) {
   const gradientId = useId()
   const glowId = useId()
 
+  const targetValue = active ? value : 0
+  const targetAngle = valueToAngle(targetValue)
+  const targetRotation = 90 - targetAngle
+
+  // Local state for smooth spring/lerp interpolation
+  const [currentRotation, setCurrentRotation] = useState(targetRotation)
+
+  useEffect(() => {
+    let animationFrameId: number
+
+    function update() {
+      setCurrentRotation((prev) => {
+        const diff = targetRotation - prev
+        // If close enough, snap to target to save CPU
+        if (Math.abs(diff) < 0.01) return targetRotation
+        // Damping factor: 0.15 creates a heavy, realistic mechanical needle movement
+        return prev + diff * 0.15
+      })
+      animationFrameId = requestAnimationFrame(update)
+    }
+
+    animationFrameId = requestAnimationFrame(update)
+    return () => cancelAnimationFrame(animationFrameId)
+  }, [targetRotation])
+
   const majors = Array.from({ length: 7 }, (_, i) => Number((i * (CURRENT_MAX / 6)).toFixed(1)))
   const minors = Array.from({ length: 31 }, (_, i) => i * 0.1).filter(
-    (v) => Math.abs((v * 2) % 1) > 0.001, // skip positions that coincide with majors
+    (v) => Math.abs((v * 2) % 1) > 0.001,
   )
-
-  const needleAngle = valueToAngle(active ? value : 0)
-  const needleRotation = 90 - needleAngle // 0 => straight up
 
   const nearLimit = active && limit > 0 && value >= limit * 0.9
   const overSoft = active && limit > 0 && value >= limit * 0.98
@@ -70,7 +88,7 @@ export function AnalogAmmeter({ value, limit, accent, active }: AnalogAmmeterPro
       viewBox="0 0 200 132"
       className="w-full"
       role="img"
-      aria-label={`Ammeter reading ${value.toFixed(2)} amps of ${CURRENT_MAX} amps full scale`}
+      aria-label={`Ammeter reading ${value.toFixed(3)} amps of ${CURRENT_MAX} amps full scale`}
     >
       <defs>
         <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
@@ -100,7 +118,6 @@ export function AnalogAmmeter({ value, limit, accent, active }: AnalogAmmeterPro
         strokeWidth="1.5"
       />
 
-      {/* Danger band beyond the programmed limit */}
       {limit < CURRENT_MAX && (
         <path
           d={arcPath(limit, CURRENT_MAX, R)}
@@ -111,7 +128,6 @@ export function AnalogAmmeter({ value, limit, accent, active }: AnalogAmmeterPro
           strokeLinecap="butt"
         />
       )}
-      {/* Nominal operating band up to the limit */}
       {active && (
         <path
           d={arcPath(0, Math.min(value, limit), R)}
@@ -119,11 +135,9 @@ export function AnalogAmmeter({ value, limit, accent, active }: AnalogAmmeterPro
           stroke={needleColor}
           strokeWidth="4"
           strokeLinecap="round"
-          style={{ transition: 'stroke 200ms linear' }}
         />
       )}
 
-      {/* Minor ticks */}
       {minors.map((v) => {
         const a = valueToAngle(v)
         const p1 = polar(R - 3, a)
@@ -141,7 +155,6 @@ export function AnalogAmmeter({ value, limit, accent, active }: AnalogAmmeterPro
         )
       })}
 
-      {/* Major ticks + labels */}
       {majors.map((v) => {
         const a = valueToAngle(v)
         const p1 = polar(R - 2, a)
@@ -172,7 +185,6 @@ export function AnalogAmmeter({ value, limit, accent, active }: AnalogAmmeterPro
         )
       })}
 
-      {/* Limit marker */}
       {limit < CURRENT_MAX && (
         <line
           x1={limitOuter.x}
@@ -185,7 +197,6 @@ export function AnalogAmmeter({ value, limit, accent, active }: AnalogAmmeterPro
         />
       )}
 
-      {/* Unit label */}
       <text
         x={CX}
         y={CY - 34}
@@ -198,12 +209,11 @@ export function AnalogAmmeter({ value, limit, accent, active }: AnalogAmmeterPro
         AMPERES DC
       </text>
 
-      {/* Needle */}
+      {/* Needle driven by smooth frame-by-frame interpolation */}
       <g
         style={{
-          transform: `rotate(${needleRotation}deg)`,
+          transform: `rotate(${currentRotation}deg)`,
           transformOrigin: `${CX}px ${CY}px`,
-          transition: 'transform 420ms cubic-bezier(0.34, 1.56, 0.64, 1)',
         }}
       >
         <line
@@ -214,13 +224,10 @@ export function AnalogAmmeter({ value, limit, accent, active }: AnalogAmmeterPro
           stroke={needleColor}
           strokeWidth="2"
           strokeLinecap="round"
-          style={{ transition: 'stroke 200ms linear' }}
         />
-        {/* counterweight */}
         <line x1={CX} y1={CY} x2={CX} y2={CY + 12} stroke={needleColor} strokeWidth="3" strokeLinecap="round" />
       </g>
 
-      {/* Hub */}
       <circle cx={CX} cy={CY} r="7" fill="oklch(0.3 0.01 250)" stroke="oklch(0.5 0.008 250)" strokeWidth="1" />
       <circle cx={CX} cy={CY} r="2.5" fill={needleColor} />
     </svg>

@@ -158,7 +158,7 @@ export function PresetsView({
                       {!c.output && <span>· off</span>}
                     </div>
                     <div className="tabular-nums">
-                      {c.setVoltage.toFixed(1)}V · {c.setCurrent.toFixed(2)}A
+                      {c.setVoltage.toFixed(3)}V · {c.setCurrent.toFixed(3)}A
                     </div>
                   </div>
                 </div>

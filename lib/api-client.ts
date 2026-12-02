@@ -148,11 +148,9 @@ export function createDeviceWebSocket(onMessage: (state: DeviceState) => void, o
 
   const connect = () => {
     if (closed) return
-    const protocol = typeof window !== 'undefined' && window.location.protocol === 'https:' ? 'wss' : 'ws'
-    const host = process.env.NEXT_PUBLIC_WS_HOST || 'localhost:3000'
-    const url = `${protocol}://${host}/ws`
-    console.log('[WS] Connecting to:', url, 'protocol:', protocol, 'env:', process.env.NEXT_PUBLIC_WS_HOST)
-    console.log('[WS] process.env available:', typeof process.env, 'keys:', typeof process.env === 'object' ? Object.keys(process.env).filter(k => k.startsWith('NEXT_PUBLIC')) : 'not an object')
+    const protocol = window.location.protocol === 'https:' ? 'wss' : 'ws'
+    const url = `${protocol}://${window.location.host}/ws`
+    console.log('[WS] Connecting to:', url)
     ws = new WebSocket(url)
     ws.binaryType = 'arraybuffer'
 
@@ -162,7 +160,14 @@ export function createDeviceWebSocket(onMessage: (state: DeviceState) => void, o
     }
 
     ws.onerror = (err) => {
-      console.error('[WS] Error:', err)
+        console.error('[WS] Error event:', err)
+        console.error('[WS] ws.url:', ws.url)
+        console.error('[WS] ws.readyState:', ws.readyState)
+        console.error('[WS] ws.bufferedAmount:', ws.bufferedAmount)
+      console.error('[WS] Full Error Details:', err)
+      console.error('[WS] target:', err.target)
+      console.error('[WS] type:', err.type)
+      console.error('[WS] timeStamp:', err.timeStamp)
     }
 
     ws.onmessage = (event) => {

@@ -107,7 +107,7 @@ export function clampChannelSettings(
   const currentCeiling = spec.maxCurrentAt(v)
   const i = Math.max(0, Math.min(setCurrent, currentCeiling))
   return {
-    setVoltage: Number(v.toFixed(2)),
+    setVoltage: Number(v.toFixed(3)),
     setCurrent: Number(i.toFixed(3)),
     currentCeiling,
   }

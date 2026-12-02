@@ -18,7 +18,9 @@ const dev = process.env.NODE_ENV !== 'production'
 const hostname = process.env.HOST || '0.0.0.0'
 const port = parseInt(process.env.PORT || '3000', 10)
 const demoMode = process.env.DEMO_MODE === '1' || process.env.DEMO_MODE === 'true'
-const pollIntervalMs = parseInt(process.env.POLL_INTERVAL_MS || '400', 10)
+const pollIntervalMs = parseInt(process.env.POLL_INTERVAL_MS || '500', 10)
+// Quiet time after the last +/- press before a setpoint command is sent to the device
+const setpointDebounceMs = parseInt(process.env.SETPOINT_DEBOUNCE_MS || '400', 10)
 
 const appDir = path.join(__dirname, '..')
 const nextApp = next({ dev, dir: appDir })
@@ -33,7 +35,30 @@ const driver = new GPD4303S({
 /** @type {import('./gpd4303s').GPD4303S extends { readFullState(): infer R } ? R : never} */
 let deviceState = createDemoState(false)
 let pollTimer = null
+let pollingActive = false
+let setpointsInFlight = 0 // device commands currently being sent
 let connectError = null
+
+// Debounce timers for each channel (per-user interaction rate)
+const debounceTimers = {}
+debounceTimers.voltage = {}
+debounceTimers.current = {}
+
+/** Debounce a setpoint update for optimal performance. */
+function debounceSetpoint(channel, type, callback, delay = 100) {
+  const key = `${type}-${channel}`
+
+  // Clear existing timer
+  if (debounceTimers[type]?.[channel]) {
+    clearTimeout(debounceTimers[type][channel])
+  }
+
+  // Set new timer
+  debounceTimers[type][channel] = setTimeout(async () => {
+    delete debounceTimers[type]?.[channel]
+    await callback()
+  }, delay)
+}
 
 function createDemoState(connected = true) {
   return {
@@ -136,26 +161,62 @@ function simulateDemoTelemetry(state) {
   )
 }
 
-function startPolling(wss) {
-  if (pollTimer) clearInterval(pollTimer)
-  console.log(`[APP] Starting polling every ${pollIntervalMs}ms`)
-  pollTimer = setInterval(async () => {
+/** Setpoints are only polled once, so after a failed command re-read them to undo the optimistic UI value. */
+async function resyncSetpoints() {
+  try {
+    if (driver.isConnected()) mergeState({ channels: await driver.pollSetpoints() })
+  } catch (err) {
+    console.warn('[API] Could not resync setpoints:', err.message)
+  }
+}
+
+function hasPendingSetpoints() {
+  return (
+    setpointsInFlight > 0 ||
+    Object.keys(debounceTimers.voltage).length > 0 ||
+    Object.keys(debounceTimers.current).length > 0
+  )
+}
+
+/** (Re)start the countdown to the next poll. Called after every setpoint command too,
+ *  so the next poll always happens a full poll interval after the last command. */
+function schedulePoll(wss, delay = pollIntervalMs) {
+  if (!pollingActive) return
+  if (pollTimer) clearTimeout(pollTimer)
+  pollTimer = setTimeout(() => runPoll(wss), delay)
+}
+
+async function runPoll(wss) {
+  pollTimer = null
+  try {
     if (demoMode) {
       mergeState({ channels: simulateDemoTelemetry(deviceState) })
       broadcast(wss, deviceState)
       return
     }
-    if (!driver.isConnected()) return
-    try {
-      const telemetry = await driver.pollTelemetry()
-      mergeState(telemetry)
-      broadcast(wss, deviceState)
-    } catch (err) {
-      connectError = err.message
-      mergeState({ connected: false, error: err.message })
-      broadcast(wss, deviceState)
-    }
-  }, pollIntervalMs)
+    // Don't poll while the user is still adjusting or a command is on the wire
+    if (!driver.isConnected() || hasPendingSetpoints()) return
+
+    console.log('[POLL] Calling driver.pollMeasurements()')
+    // Measurements only: setpoints were read once on connect and are kept locally
+    const measurements = await driver.pollMeasurements()
+    mergeState(measurements)
+    broadcast(wss, deviceState)
+    console.log('[POLL] State broadcast complete')
+  } catch (err) {
+    connectError = err.message
+    mergeState({ connected: false, error: err.message })
+    broadcast(wss, deviceState)
+  } finally {
+    // A setpoint command may already have scheduled a later poll; don't override it
+    if (!pollTimer) schedulePoll(wss)
+  }
+}
+
+function startPolling(wss) {
+  pollingActive = true
+  console.log(`[APP] Starting polling every ${pollIntervalMs}ms`)
+  schedulePoll(wss)
 }
 
 async function initializeDevice(wss) {
@@ -194,6 +255,11 @@ async function initializeDevice(wss) {
 
 function buildApiRouter(wss) {
   const api = express.Router()
+
+  api.use((req, _res, next) => {
+    console.log(`[API] ${req.method} ${req.originalUrl}`)
+    next()
+  })
 
   api.get('/status', (_req, res) => {
     res.json(deviceState)
@@ -331,28 +397,49 @@ function buildApiRouter(wss) {
   api.post('/channel/:channel/voltage', async (req, res) => {
     try {
       const ch = parseChannel(req.params.channel)
+      const key = String(ch)
       const { voltage } = req.body ?? {}
       console.log(`[API] Setting voltage on CH${ch}: ${voltage}`)
       if (demoMode) {
-        const current = deviceState.channels[String(ch)].setCurrent
+        const current = deviceState.channels[key].setCurrent
         const { setVoltage, setCurrent } = clampChannelSettings(ch, voltage, current)
         mergeState({
-          channels: { [String(ch)]: { setVoltage, setCurrent } },
+          channels: { [key]: { setVoltage, setCurrent } },
         })
         broadcast(wss, deviceState)
         console.log(`[API] Demo mode - applied voltage ${setVoltage}`)
         return res.json({ setVoltage, setCurrent })
       }
 
-      const currentSetting = deviceState.channels[String(ch)].setCurrent
-      console.log(`[API] Calling driver.setVoltageSafe for CH${ch}`)
-      const result = await driver.setVoltageSafe(ch, voltage, currentSetting)
-      mergeState({
-        channels: { [String(ch)]: { setVoltage: result.setVoltage, setCurrent: result.setCurrent } },
-      })
-      console.log(`[API] Applied voltage: ${result.setVoltage}`)
+      // Optimistic UI update right away
+      const { setVoltage, setCurrent } = clampChannelSettings(ch, voltage, deviceState.channels[key].setCurrent)
+      deviceState.channels[key] = { ...deviceState.channels[key], setVoltage, setCurrent }
       broadcast(wss, deviceState)
-      res.json(result)
+      console.log(`[API] Optimistic UI update for CH${ch} voltage: ${setVoltage}`)
+
+      // Debounced device command: each press restarts the timer, only the last value is sent
+      debounceSetpoint(ch, 'voltage', async () => {
+        setpointsInFlight++
+        try {
+          console.log(`[API] Sending VSET command for CH${ch}: ${voltage}`)
+          const result = await driver.setVoltageSafe(ch, voltage, deviceState.channels[key].setCurrent)
+          mergeState({
+            channels: { [key]: { setVoltage: result.setVoltage, setCurrent: result.setCurrent } },
+          })
+          broadcast(wss, deviceState)
+          console.log(`[API] Confirmed: CH${ch} voltage is now ${result.setVoltage}`)
+        } catch (err) {
+          console.error(`[API] Device command failed for CH${ch}:`, err.message)
+          await handleDriverError(err)
+          await resyncSetpoints()
+          broadcast(wss, deviceState)
+        } finally {
+          setpointsInFlight--
+          schedulePoll(wss) // next poll = this command + one poll interval
+        }
+      }, setpointDebounceMs)
+
+      res.json({ setVoltage, setCurrent })
     } catch (err) {
       console.error(`[API] Error setting voltage:`, err.message)
       await handleDriverError(err, res)
@@ -362,19 +449,44 @@ function buildApiRouter(wss) {
   api.post('/channel/:channel/current', async (req, res) => {
     try {
       const ch = parseChannel(req.params.channel)
+      const key = String(ch)
       const { current } = req.body ?? {}
-      const voltageContext = deviceState.channels[String(ch)].setVoltage
+      const voltageContext = deviceState.channels[key].setVoltage
 
       if (demoMode) {
         const i = validateCurrent(ch, current, voltageContext)
-        mergeState({ channels: { [String(ch)]: { setCurrent: i } } })
+        mergeState({ channels: { [key]: { setCurrent: i } } })
         broadcast(wss, deviceState)
         return res.json({ setCurrent: i })
       }
 
-      const setCurrent = await driver.setCurrent(ch, current, voltageContext)
-      mergeState({ channels: { [String(ch)]: { setCurrent } } })
+      // Optimistic update first. clampChannelSettings takes (channel, voltage, current).
+      const { setCurrent } = clampChannelSettings(ch, voltageContext, current)
+      deviceState.channels[key] = { ...deviceState.channels[key], setCurrent }
       broadcast(wss, deviceState)
+      console.log(`[API] Optimistic UI update for CH${ch} current: ${setCurrent}`)
+
+      // Debounced device command: only the last value is sent
+      debounceSetpoint(ch, 'current', async () => {
+        setpointsInFlight++
+        try {
+          const vCtx = deviceState.channels[key].setVoltage
+          const { setCurrent: clampedCurrent } = clampChannelSettings(ch, vCtx, current)
+          console.log(`[API] Sending ISET command for CH${ch}: ${clampedCurrent}`)
+          const confirmedCurrent = await driver.setCurrent(ch, clampedCurrent, vCtx)
+          mergeState({ channels: { [key]: { setCurrent: confirmedCurrent } } })
+          broadcast(wss, deviceState)
+        } catch (err) {
+          console.error(`[API] Device command failed for CH${ch}:`, err.message)
+          await handleDriverError(err)
+          await resyncSetpoints()
+          broadcast(wss, deviceState)
+        } finally {
+          setpointsInFlight--
+          schedulePoll(wss)
+        }
+      }, setpointDebounceMs)
+
       res.json({ setCurrent })
     } catch (err) {
       await handleDriverError(err, res)
@@ -477,20 +589,31 @@ nextApp.prepare().then(() => {
 
   const server = http.createServer(expressApp)
 
-  const wss = new WebSocketServer({ server, path: '/ws' })
+  // noServer: the HTTP server must see each upgrade exactly once.
+  // Passing `server` makes `ws` attach its own listener, and a second
+  // listener then calls handleUpgrade again and drops the socket.
+  const wss = new WebSocketServer({ noServer: true })
+  const nextUpgrade = nextApp.getUpgradeHandler()
 
-  // Handle WebSocket upgrade manually
-server.on('upgrade', (request, socket, head) => {
-  const pathname = new URL(request.url, `http://${request.headers.host}`).pathname
+  server.on('upgrade', (request, socket, head) => {
+    let pathname = '/'
+    try {
+      pathname = new URL(request.url || '/', `http://${request.headers.host}`).pathname
+    } catch {
+      socket.destroy()
+      return
+    }
 
-  if (pathname === '/ws') {
-    console.log('[WS] Upgrade request received')
+    if (pathname === '/ws') {
+      console.log('[WS] Upgrade request received')
+      wss.handleUpgrade(request, socket, head, (ws) => {
+        wss.emit('connection', ws, request)
+      })
+      return
+    }
 
-    wss.handleUpgrade(request, socket, head, (ws) => {
-      wss.emit('connection', ws, request)
-    })
-  }
-})
+    nextUpgrade(request, socket, head)
+  })
 
   expressApp.use('/api', buildApiRouter(wss))
 
@@ -515,7 +638,8 @@ server.on('upgrade', (request, socket, head) => {
   })
 
   const shutdown = async () => {
-    if (pollTimer) clearInterval(pollTimer)
+    pollingActive = false
+    if (pollTimer) clearTimeout(pollTimer)
     try {
       await driver.disconnect()
     } catch {
