@@ -11,7 +11,6 @@ export interface Channel {
   voltage: number
   /** Live measured current (A) */
   current: number
-  output: boolean
   mode: ChannelMode
 }
 
@@ -32,7 +31,6 @@ export interface Preset {
   channels: {
     setVoltage: number
     setCurrent: number
-    output: boolean
     mode?: ChannelMode
   }[]
 }

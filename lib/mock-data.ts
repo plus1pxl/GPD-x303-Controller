@@ -9,10 +9,10 @@ export const CHANNEL_ACCENT: Record<number, string> = {
 
 // Every entry below sits inside its channel's legal envelope (see CHANNEL_LIMITS).
 export const initialChannels: Channel[] = [
-  { id: 1, label: 'CH 1', setVoltage: 5.0, setCurrent: 1.5, voltage: 0, current: 0, output: false, mode: 'CV' },
-  { id: 2, label: 'CH 2', setVoltage: 12.0, setCurrent: 2.0, voltage: 0, current: 0, output: false, mode: 'CV' },
-  { id: 3, label: 'CH 3', setVoltage: 3.3, setCurrent: 1.0, voltage: 0, current: 0, output: false, mode: 'CV' },
-  { id: 4, label: 'CH 4', setVoltage: 5.0, setCurrent: 0.5, voltage: 0, current: 0, output: false, mode: 'CV' },
+  { id: 1, label: 'CH 1', setVoltage: 5.0, setCurrent: 1.5, voltage: 0, current: 0, mode: 'CV' },
+  { id: 2, label: 'CH 2', setVoltage: 12.0, setCurrent: 2.0, voltage: 0, current: 0, mode: 'CV' },
+  { id: 3, label: 'CH 3', setVoltage: 3.3, setCurrent: 1.0, voltage: 0, current: 0, mode: 'CV' },
+  { id: 4, label: 'CH 4', setVoltage: 5.0, setCurrent: 0.5, voltage: 0, current: 0, mode: 'CV' },
 ]
 
 // Factory presets. All values sit inside each channel's legal envelope
@@ -24,10 +24,10 @@ export const defaultPresets: Preset[] = [
     description: '3.3V / 5V rails for MCU + peripherals',
     builtIn: true,
     channels: [
-      { setVoltage: 5.0, setCurrent: 1.5, output: true, mode: 'CV' },
-      { setVoltage: 3.3, setCurrent: 1.0, output: true, mode: 'CV' },
-      { setVoltage: 1.8, setCurrent: 0.5, output: true, mode: 'CV' },
-      { setVoltage: 5.0, setCurrent: 0.5, output: false, mode: 'CV' },
+      { setVoltage: 5.0, setCurrent: 1.5, mode: 'CV' },
+      { setVoltage: 3.3, setCurrent: 1.0, mode: 'CV' },
+      { setVoltage: 1.8, setCurrent: 0.5, mode: 'CV' },
+      { setVoltage: 5.0, setCurrent: 0.5, mode: 'CV' },
     ],
   },
   {
@@ -36,10 +36,10 @@ export const defaultPresets: Preset[] = [
     description: '12V / 24V power stage with current headroom',
     builtIn: true,
     channels: [
-      { setVoltage: 24.0, setCurrent: 3.0, output: true, mode: 'CC' },
-      { setVoltage: 12.0, setCurrent: 2.0, output: true, mode: 'CV' },
-      { setVoltage: 5.0, setCurrent: 1.0, output: true, mode: 'CV' },
-      { setVoltage: 5.0, setCurrent: 0.5, output: false, mode: 'CV' },
+      { setVoltage: 24.0, setCurrent: 3.0, mode: 'CC' },
+      { setVoltage: 12.0, setCurrent: 2.0, mode: 'CV' },
+      { setVoltage: 5.0, setCurrent: 1.0, mode: 'CV' },
+      { setVoltage: 5.0, setCurrent: 0.5, mode: 'CV' },
     ],
   },
   {
@@ -48,10 +48,10 @@ export const defaultPresets: Preset[] = [
     description: 'CC/CV profile for a single Li-ion cell string',
     builtIn: true,
     channels: [
-      { setVoltage: 8.4, setCurrent: 1.0, output: true, mode: 'CC' },
-      { setVoltage: 4.2, setCurrent: 0.5, output: true, mode: 'CV' },
-      { setVoltage: 0.0, setCurrent: 0.0, output: false, mode: 'CV' },
-      { setVoltage: 0.0, setCurrent: 0.0, output: false, mode: 'CV' },
+      { setVoltage: 8.4, setCurrent: 1.0, mode: 'CC' },
+      { setVoltage: 4.2, setCurrent: 0.5, mode: 'CV' },
+      { setVoltage: 0.0, setCurrent: 0.0, mode: 'CV' },
+      { setVoltage: 0.0, setCurrent: 0.0, mode: 'CV' },
     ],
   },
   {
@@ -60,10 +60,10 @@ export const defaultPresets: Preset[] = [
     description: 'Safe idle — every output disabled',
     builtIn: true,
     channels: [
-      { setVoltage: 0.0, setCurrent: 0.0, output: false, mode: 'CV' },
-      { setVoltage: 0.0, setCurrent: 0.0, output: false, mode: 'CV' },
-      { setVoltage: 0.0, setCurrent: 0.0, output: false, mode: 'CV' },
-      { setVoltage: 0.0, setCurrent: 0.0, output: false, mode: 'CV' },
+      { setVoltage: 0.0, setCurrent: 0.0, mode: 'CV' },
+      { setVoltage: 0.0, setCurrent: 0.0, mode: 'CV' },
+      { setVoltage: 0.0, setCurrent: 0.0, mode: 'CV' },
+      { setVoltage: 0.0, setCurrent: 0.0, mode: 'CV' },
     ],
   },
 ]

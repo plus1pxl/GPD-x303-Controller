@@ -69,10 +69,10 @@ function createDemoState(connected = true) {
     port: null,
     baudRate: 9600,
     channels: {
-      '1': { setVoltage: 5.0, setCurrent: 1.5, voltage: 0, current: 0, output: false, mode: 'CV' },
-      '2': { setVoltage: 12.0, setCurrent: 2.0, voltage: 0, current: 0, output: false, mode: 'CV' },
-      '3': { setVoltage: 3.3, setCurrent: 1.0, voltage: 0, current: 0, output: false },
-      '4': { setVoltage: 5.0, setCurrent: 0.5, voltage: 0, current: 0, output: false },
+      '1': { setVoltage: 5.0, setCurrent: 1.5, voltage: 0, current: 0, mode: 'CV' },
+      '2': { setVoltage: 12.0, setCurrent: 2.0, voltage: 0, current: 0, mode: 'CV' },
+      '3': { setVoltage: 3.3, setCurrent: 1.0, voltage: 0, current: 0, mode: 'CV' },
+      '4': { setVoltage: 5.0, setCurrent: 0.5, voltage: 0, current: 0, mode: 'CV' },
     },
     output: false,
     tracking: 'independent',
@@ -135,7 +135,7 @@ async function handleDriverError(err, res) {
 function simulateDemoTelemetry(state) {
   if (!state.output) {
     return Object.fromEntries(
-      Object.entries(state.channels).map(([k, ch]) => [k, { ...ch, voltage: 0, current: 0, output: false }]),
+      Object.entries(state.channels).map(([k, ch]) => [k, { ...ch, voltage: 0, current: 0}]),
     )
   }
   return Object.fromEntries(
@@ -145,7 +145,7 @@ function simulateDemoTelemetry(state) {
       if (mode === 'CC') {
         return {
           ...ch,
-          output: true,
+          //output: true,
           current: ch.setCurrent,
           voltage: Number((ch.setVoltage * 0.92).toFixed(3)),
         }
@@ -153,7 +153,7 @@ function simulateDemoTelemetry(state) {
       const current = Math.min(ch.setCurrent, ch.setCurrent * load + (Math.random() - 0.5) * 0.02)
       return {
         ...ch,
-        output: true,
+        //output: true,
         voltage: ch.setVoltage,
         current: Number(Math.max(0, current).toFixed(3)),
       }
@@ -508,12 +508,6 @@ function buildApiRouter(wss) {
       }
 
       await driver.setOutput(enabled)
-      mergeState({
-        output: enabled,
-        channels: Object.fromEntries(
-          ['1', '2', '3', '4'].map((k) => [k, { output: enabled }]),
-        ),
-      })
       broadcast(wss, deviceState)
       res.json({ output: enabled })
     } catch (err) {

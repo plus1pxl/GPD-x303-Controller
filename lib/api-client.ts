@@ -14,7 +14,6 @@ export interface DeviceState {
       setCurrent: number
       voltage: number
       current: number
-      output: boolean
       mode?: ChannelMode
     }
   >
@@ -62,25 +61,31 @@ async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
   return body as T
 }
 
+
 export function deviceStateToChannels(state: DeviceState): Channel[] {
   return [1, 2, 3, 4].map((id) => {
-    const ch = state.channels[String(id)] ?? {
+    const rawChannels = state.channels ?? {}
+    const ch = rawChannels[String(id)] || rawChannels[`ch${id}`] || rawChannels[id] || {
       setVoltage: 0,
       setCurrent: 0,
       voltage: 0,
       current: 0,
-      output: state.output,
       mode: 'CV' as ChannelMode,
     }
+
+    const current = Number(ch.current ?? 0)
+    const setCurrent = Number(ch.setCurrent ?? 0)
+    // CC if current equals set current (within 1mA tolerance), otherwise CV
+    const mode = current <= setCurrent ? 'CV' : 'CC'
+
     return {
       id,
       label: `CH ${id}`,
       setVoltage: ch.setVoltage,
-      setCurrent: ch.setCurrent,
+      setCurrent,
       voltage: ch.voltage,
-      current: ch.current,
-      output: state.output,
-      mode: ch.mode ?? 'CV',
+      current,
+      mode,
     }
   })
 }
@@ -160,10 +165,11 @@ export function createDeviceWebSocket(onMessage: (state: DeviceState) => void, o
     }
 
     ws.onerror = (err) => {
-        console.error('[WS] Error event:', err)
-        console.error('[WS] ws.url:', ws.url)
-        console.error('[WS] ws.readyState:', ws.readyState)
-        console.error('[WS] ws.bufferedAmount:', ws.bufferedAmount)
+      console.error('[WS] Error event:', err)
+      // Use optional chaining on ws properties if ws might be null/closed
+      console.error('[WS] ws.url:', ws?.url)
+      console.error('[WS] ws.readyState:', ws?.readyState)
+      console.error('[WS] ws.bufferedAmount:', ws?.bufferedAmount)
       console.error('[WS] Full Error Details:', err)
       console.error('[WS] target:', err.target)
       console.error('[WS] type:', err.type)

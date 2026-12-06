@@ -144,7 +144,7 @@ export function PresetsView({
                 <div
                   key={i}
                   className="flex items-center gap-2 rounded-md border border-border bg-bezel px-2.5 py-2 panel-inset"
-                  style={{ opacity: c.output ? 1 : 0.5 }}
+                  style={{ opacity: 1 }}
                 >
                   <span
                     className="h-2.5 w-2.5 shrink-0 rounded-full"
@@ -155,7 +155,6 @@ export function PresetsView({
                     <div className="flex items-center gap-1 text-[10px] uppercase tracking-widest text-muted-foreground">
                       CH{i + 1}
                       <span style={{ color: c.mode === 'CC' ? 'var(--cc)' : 'var(--cv)' }}>{c.mode ?? 'CV'}</span>
-                      {!c.output && <span>· off</span>}
                     </div>
                     <div className="tabular-nums">
                       {c.setVoltage.toFixed(3)}V · {c.setCurrent.toFixed(3)}A
@@ -236,7 +235,7 @@ function PresetAction({
       title={label}
       className={`flex h-11 flex-col items-center justify-center gap-0.5 rounded-md border font-mono text-[9px] uppercase tracking-wider active:bg-secondary ${
         danger
-          ? 'border-border text-[var(--danger)]'
+          ? 'border-border text-danger'
           : 'border-border bg-panel-raised text-muted-foreground'
       }`}
     >

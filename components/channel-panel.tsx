@@ -11,13 +11,13 @@ interface ChannelPanelProps {
   channel: Channel
   accent: string
   onSet: (patch: { setVoltage?: number; setCurrent?: number }) => void
-  masterOutput: boolean
+  outputState: boolean
   effectiveMode?: ChannelMode // Shared mode from grouped channels (4<-2, 3<-1)
 }
 
-export function ChannelPanel({ channel, accent, onSet, masterOutput, effectiveMode }: ChannelPanelProps) {
-  const power = masterOutput ? channel.voltage * channel.current : 0
-  const nearLimit = masterOutput && channel.current >= channel.setCurrent * 0.9
+export function ChannelPanel({ channel, accent, onSet, outputState, effectiveMode }: ChannelPanelProps) {
+  const power = outputState ? channel.voltage * channel.current : 0
+  const nearLimit = outputState && channel.current >= channel.setCurrent * 0.9
   const displayMode = effectiveMode ?? channel.mode
   const [liveCurrentLimit, setLiveCurrentLimit] = useState(channel.setCurrent)
   const isHoldingRef = useRef(false)
@@ -49,7 +49,7 @@ const handleCurrentLimitLive = useCallback((v: number) => {
   return (
     <section
       className="flex flex-col gap-4 rounded-xl border border-border bg-card p-4 panel-inset"
-      style={{ borderTopColor: masterOutput ? accent : undefined }}
+      style={{ borderTopColor: outputState ? accent : undefined }}
       aria-label={`${channel.label} panel`}
     >
       {/* Header */}
@@ -58,8 +58,8 @@ const handleCurrentLimitLive = useCallback((v: number) => {
           <span
             className="h-3 w-3 shrink-0 rounded-full"
             style={{
-              background: masterOutput ? accent : 'oklch(0.35 0.008 250)',
-              boxShadow: masterOutput ? `0 0 8px ${accent}` : 'none',
+              background: outputState ? accent : 'oklch(0.35 0.008 250)',
+              boxShadow: outputState ? `0 0 8px ${accent}` : 'none',
             }}
             aria-hidden
           />
@@ -71,10 +71,10 @@ const handleCurrentLimitLive = useCallback((v: number) => {
           </div>
         </div>
 
-        <ModeBadge mode={displayMode} active={masterOutput} />
+        <ModeBadge mode={displayMode} active={outputState} />
       </header>
 
-      <ModeBanner mode={displayMode} active={masterOutput} />
+      <ModeBanner mode={displayMode} active={outputState} />
 
       {/* Gauge */}
       <div className="rounded-lg border border-border bg-bezel px-2 pt-2 panel-inset">
@@ -82,31 +82,31 @@ const handleCurrentLimitLive = useCallback((v: number) => {
           value={channel.current}
           limit={liveCurrentLimit} // Use live state here so redline moves instantly
           accent={accent}
-          active={masterOutput}
+          active={outputState}
         />
       </div>
 
       {/* Digital readouts */}
       <div className="grid grid-cols-3 gap-2">
         <DigitalReadout
-          value={masterOutput ? channel.voltage.toFixed(3) : '--.--'}
+          value={outputState ? channel.voltage.toFixed(3) : '--.--'}
           unit="V"
           label="Voltage"
-          active={masterOutput}
+          active={outputState}
           tone="primary"
         />
         <DigitalReadout
-          value={masterOutput ? channel.current.toFixed(3) : '--.--'}
+          value={outputState ? channel.current.toFixed(3) : '--.--'}
           unit="A"
           label="Current"
-          active={masterOutput}
+          active={outputState}
           tone={nearLimit ? 'neutral' : 'primary'}
         />
         <DigitalReadout
-          value={masterOutput ? power.toFixed(3) : '--.--'}
+          value={outputState ? power.toFixed(3) : '--.--'}
           unit="W"
           label="Power"
-          active={masterOutput}
+          active={outputState}
         />
       </div>
 

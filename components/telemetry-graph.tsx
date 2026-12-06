@@ -132,9 +132,6 @@ export function TelemetryGraph({ telemetry, channels }: TelemetryGraphProps) {
           >
             <span className="h-2.5 w-2.5 rounded-full" style={{ background: CHANNEL_ACCENT[c.id] }} aria-hidden />
             {c.label}
-            <span className="text-muted-foreground">
-              {c.output ? (metric === 'current' ? `${c.current.toFixed(2)}A` : `${c.voltage.toFixed(1)}V`) : 'off'}
-            </span>
           </button>
         ))}
       </div>

@@ -16,29 +16,23 @@ export function PowerSupplyConsole() {
   const ps = usePowerSupply()
   const [view, setView] = useState<View>('dashboard')
   const [telemetryOpen, setTelemetryOpen] = useState(false)
-  const [mobileActiveGroup, setMobileActiveGroup] = useState<0 | 1>(0)
   const telemetryRef = useRef<HTMLDivElement>(null)
+
+  const [mobileActiveTab, setMobileActiveTab] = useState<number>(0)
+
 
   const ch1 = ps.channels.find((c) => c.id === 1)
   const ch2 = ps.channels.find((c) => c.id === 2)
   const ch3 = ps.channels.find((c) => c.id === 3)
   const ch4 = ps.channels.find((c) => c.id === 4)
-
-  // Instrument physical grouping & order: [CH4 & CH2] and [CH1 & CH3]
-  const channelGroups = [
-    {
-      id: 0,
-      label: 'Group A (CH 4 & 2)',
-      channels: [ch4, ch2].filter(Boolean),
-      sharedMode: ch2?.mode ?? 'CV',
-    },
-    {
-      id: 1,
-      label: 'Group B (CH 1 & 3)',
-      channels: [ch1, ch3].filter(Boolean),
-      sharedMode: ch1?.mode ?? 'CV',
-    },
+  // Reorder channel references and tabs to match physical order: 4, 2, 1, 3
+  const channelTabs = [
+    { label: 'CH 4', channel: ch4 },
+    { label: 'CH 2', channel: ch2 },
+    { label: 'CH 1', channel: ch1 },
+    { label: 'CH 3', channel: ch3 },
   ]
+
 
   const openTelemetry = () => {
     setView('dashboard')
@@ -53,8 +47,8 @@ export function PowerSupplyConsole() {
       <StatusBar
         connected={ps.connected}
         totalPower={ps.totalPower}
-        masterOutput={ps.masterOutput}
-        onToggleMasterOutput={() => ps.toggleOutput()}
+        outputState={ps.outputState}
+        onToggleoutputState={() => ps.toggleOutput()}
         onEmergencyOff={ps.emergencyOff}
         onToggleConnection={() => void ps.reconnect()}
         onOpenTelemetry={openTelemetry}
@@ -63,52 +57,44 @@ export function PowerSupplyConsole() {
       <main className="mx-auto w-full max-w-[1600px] flex-1 px-4 py-4 sm:py-6">
         {view === 'dashboard' && (
           <div className="flex flex-col gap-4">
-            {/* 
-              - Phone portrait (< 768px in portrait): Show 1 or 2 channels at a time with touch-optimized group selector tabs
-              - Tablet landscape & Desktop (>= 768px or landscape): All 4 channels appear on a single page in a 4-column layout (2 groups side-by-side)
-            */}
-            
-            {/* Mobile Portrait Group Switcher (Shows 1 group / 2 channels at a time) */}
+            {/* Mobile Portrait Tab Switcher (Shows 1 channel at a time) */}
             <div className="flex rounded-lg border border-border bg-card p-1 md:hidden">
-              {channelGroups.map((group, idx) => (
+              {channelTabs.map((tab, idx) => (
                 <button
-                  key={group.label}
+                  key={tab.label}
                   type="button"
-                  onClick={() => setMobileActiveGroup(idx as 0 | 1)}
+                  onClick={() => setMobileActiveTab(idx)}
                   className={`flex-1 py-2 font-mono text-xs font-bold uppercase transition-colors rounded-md ${
-                    mobileActiveGroup === idx
+                    mobileActiveTab === idx
                       ? 'bg-primary text-primary-foreground shadow'
                       : 'text-muted-foreground hover:text-foreground'
                   }`}
                 >
-                  {group.label}
+                  {tab.label}
                 </button>
               ))}
             </div>
 
             {/* Responsive Grid: 
-                - Hidden / shown dynamically for mobile portrait vs tablet landscape/desktop
+                - On mobile (< 768px): Only shows the currently selected tab's channel.
+                - On tablet/desktop (>= 768px): Shows all 4 independent channels side-by-side.
             */}
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-2">
-              {channelGroups.map((group, groupIdx) => {
-                const isMobileVisible = mobileActiveGroup === groupIdx
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-4">
+              {channelTabs.map((tab, idx) => {
+                if (!tab.channel) return null
+                const isMobileVisible = mobileActiveTab === idx
                 return (
                   <div
-                    key={group.label}
-                    className={`grid-cols-1 gap-3 rounded-2xl border border-border/80 bg-card/40 p-2.5 sm:grid-cols-2 ${
-                      isMobileVisible ? 'grid md:grid' : 'hidden md:grid'
-                    }`}
+                    key={tab.label}
+                    className={`${isMobileVisible ? 'block' : 'hidden'} md:block`}
                   >
-                    {group.channels.map((channel) => (
-                      <ChannelPanel
-                        key={channel!.id}
-                        channel={channel!}
-                        accent={CHANNEL_ACCENT[channel!.id]}
-                        masterOutput={ps.masterOutput}
-                        effectiveMode={group.sharedMode}
-                        onSet={(patch) => void ps.setChannel(channel!.id, patch)}
-                      />
-                    ))}
+                    <ChannelPanel
+                      channel={tab.channel}
+                      accent={CHANNEL_ACCENT[tab.channel.id]}
+                      outputState={ps.outputState}
+                      effectiveMode={tab.channel.mode}
+                      onSet={(patch) => void ps.setChannel(tab.channel!.id, patch)}
+                    />
                   </div>
                 )
               })}

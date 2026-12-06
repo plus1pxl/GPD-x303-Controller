@@ -5,8 +5,8 @@ import { Activity, OctagonX, Power, Wifi, WifiOff } from 'lucide-react'
 interface StatusBarProps {
   connected: boolean
   totalPower: number
-  masterOutput: boolean
-  onToggleMasterOutput: () => void
+  outputState: boolean
+  onToggleoutputState: () => void
   onEmergencyOff: () => void
   onToggleConnection: () => void
   onOpenTelemetry: () => void
@@ -15,8 +15,8 @@ interface StatusBarProps {
 export function StatusBar({
   connected,
   totalPower,
-  masterOutput,
-  onToggleMasterOutput,
+  outputState,
+  onToggleoutputState,
   onEmergencyOff,
   onToggleConnection,
   onOpenTelemetry,
@@ -65,16 +65,16 @@ export function StatusBar({
         {/* Master Output Toggle (Persistent across all pages) */}
         <button
           type="button"
-          onClick={onToggleMasterOutput}
-          aria-pressed={masterOutput}
+          onClick={onToggleoutputState}
+          aria-pressed={outputState}
           className={`flex h-10 items-center gap-2 rounded-md border px-4 font-mono text-xs font-bold uppercase tracking-widest transition-colors ${
-            masterOutput
+            outputState
               ? 'border-emerald-500/50 bg-emerald-600 text-white shadow-[0_0_12px_rgba(16,185,129,0.4)]'
               : 'border-red-500/50 bg-red-600 text-white shadow-[0_0_12px_rgba(239,68,68,0.4)]'
           }`}
         >
           <Power className="h-4 w-4" />
-          <span>{masterOutput ? 'OUTPUT IS ON' : 'OUTPUT IS OFF'}</span>
+          <span>{outputState ? 'OUTPUT IS ON' : 'OUTPUT IS OFF'}</span>
         </button>
 
         <div className="ml-auto flex items-center gap-3">

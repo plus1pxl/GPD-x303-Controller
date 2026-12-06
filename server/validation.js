@@ -15,6 +15,7 @@ const CHANNEL_LIMITS = {
   4: { voltageMin: 0, voltageMax: 5, currentMax: 3, maxCurrentAt: () => 3 },
 }
 
+
 function parseChannel(channel) {
   const n = Number(channel)
   if (!Number.isInteger(n) || n < 1 || n > 4) {
@@ -104,18 +105,20 @@ function trackingFromStatus(bits23) {
 }
 
 function parseStatusByte(value) {
-  const n = typeof value === 'string' ? parseInt(value.trim(), 10) : Number(value)
-  if (!Number.isFinite(n)) {
+  const str = typeof value === 'string' ? value.trim() : String(value)
+  const byte = (str.length === 8 && /^[01]+$/.test(str) ? parseInt(str, 2) : Number(str)) & 0xff
+
+  if (!Number.isFinite(byte)) {
     throw new Error(`Invalid STATUS? response: ${value}`)
   }
-  const byte = n & 0xff
+
   return {
-    ch1Mode: (byte & 0x01) ? 'CV' : 'CC',
-    ch2Mode: (byte & 0x02) ? 'CV' : 'CC',
-    tracking: trackingFromStatus((byte >> 2) & 0x03),
-    beep: Boolean((byte >> 4) & 0x01),
-    output: Boolean((byte >> 5) & 0x01),
-    baudCode: (byte >> 6) & 0x03,
+    ch1Mode: (byte & 0x80) ? 'CV' : 'CC',
+    ch2Mode: (byte & 0x40) ? 'CV' : 'CC',
+    tracking: trackingFromStatus((byte >> 4) & 0x03),
+    beep: Boolean(byte & 0x08),
+    output: Boolean(byte & 0x04),
+    baudCode: byte & 0x03,
   }
 }
 

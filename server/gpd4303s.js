@@ -11,6 +11,7 @@ const {
 
 const BAUD_RATES = [9600, 57600, 115200]
 const IDN_PATTERN = /GPD-4303S/i
+const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
 const CHANNELS = [1, 2, 3, 4]
 
@@ -55,7 +56,6 @@ function parseMeasurements(statusRaw, lines) {
     channels[String(ch)] = {
       voltage: v[i],
       current: v[4 + i],
-      output: status.output,
       mode: ch === 1 ? status.ch1Mode : ch === 2 ? status.ch2Mode : undefined,
     }
   })
@@ -88,7 +88,7 @@ async connect(path, baudRate) {
       
       // Send REMOTE on connection
       await this.setRemote()
-      
+      await delay(250)
       const idn = await this.identify()
       if (!IDN_PATTERN.test(idn)) {
         await this.serial.disconnect(true)
@@ -176,17 +176,7 @@ async autoConnect(preferredPath) {
     this.lastError = raw
     return raw
   }
-/* 
-  async getStatus() {
-    try {
-      const raw = await this.query('STATUS?', 2000) // Faster timeout during initial connect
-      return parseStatusByte(raw)
-    } catch (err) {
-      console.warn('[getStatus] Timeout, assuming status available')
-      return { output: false, tracking: 'independent', beep: false, ch1Mode: 'CV', ch2Mode: 'CV' }
-    }
-  }
- */
+
   async setVoltage(channel, voltage) {
     const ch = parseChannel(channel)
     const v = validateVoltage(ch, voltage)
@@ -280,8 +270,8 @@ async autoConnect(preferredPath) {
 
   /** Poll 2: STATUS? plus measurements (VOUT/IOUT, all channels). Run on every poll tick. */
   async pollMeasurements() {
-    const statusRaw = await this.query('STATUS?', 1000)
-    const lines = await this.queryLines(MEASUREMENT_COMMANDS.join('\r'), MEASUREMENT_COMMANDS.length, 3000)
+    const statusRaw = await this.query('STATUS?', 500)
+    const lines = await this.queryLines(MEASUREMENT_COMMANDS.join('\r'), MEASUREMENT_COMMANDS.length, 2000)
     return { connected: true, demo: false, ...parseMeasurements(statusRaw, lines) }
   }
 

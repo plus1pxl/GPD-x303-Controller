@@ -39,20 +39,22 @@ function uid(prefix = 'p') {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`
 }
 
-function stepMeasurement(ch: Channel, masterOutputOn: boolean): Channel {
-  if (!masterOutputOn) {
-    return { ...ch, voltage: 0, current: 0 }
+function stepMeasurement(ch: Channel, outputStateOn: boolean): Channel {
+  if (!outputStateOn) {
+    return { ...ch, voltage: 0, current: 0, mode: 'CV' }
   }
 
-  const nominalLoad = [0.85, 0.97, 0.35, 0.6][(ch.id - 1) % 4]
+  const nominalLoad = 0.82
 
   if (ch.mode === 'CC') {
-    const current = Math.min(ch.setCurrent, CURRENT_MAX)
+    const curVal = Math.min(ch.setCurrent, CURRENT_MAX)
     const voltage = ch.setVoltage * (0.9 + Math.random() * 0.05)
+    const finalCurrent = Number(curVal.toFixed(3))
     return {
       ...ch,
-      current: Number(current.toFixed(3)),
+      current: finalCurrent,
       voltage: Number(voltage.toFixed(3)),
+      mode: Math.abs(finalCurrent - ch.setCurrent) <= 0.001 ? 'CC' : 'CV',
     }
   }
 
@@ -60,11 +62,14 @@ function stepMeasurement(ch: Channel, masterOutputOn: boolean): Channel {
   const jitter = (Math.random() - 0.5) * 0.06
   let current = ch.current + (target - ch.current) * 0.25 + jitter
   current = Math.max(0, Math.min(current, ch.setCurrent, CURRENT_MAX))
+  const finalCurrent = Number(current.toFixed(3))
+  
 
   return {
     ...ch,
-    current: Number(current.toFixed(3)),
+    current: finalCurrent,
     voltage: Number(ch.setVoltage.toFixed(3)),
+    mode: Math.abs(finalCurrent - ch.setCurrent) <= 0.001 ? 'CC' : 'CV',
   }
 }
 
@@ -73,18 +78,22 @@ function normalizePreset(preset: Preset): Preset {
     ...preset,
     channels: preset.channels.map((c, i) => {
       const { setVoltage, setCurrent } = clampChannelSettings(i + 1, c.setVoltage, c.setCurrent)
-      return { setVoltage, setCurrent, output: c.output, mode: c.mode ?? 'CV' }
+      return { setVoltage, setCurrent, mode: c.mode ?? 'CV' }
     }),
   }
 }
 
 function applyDeviceState(state: DeviceState, prev: Channel[]): Channel[] {
-  return deviceStateToChannels(state).map((ch) => {
-    const existing = prev.find((c) => c.id === ch.id)
+  const polled = deviceStateToChannels(state)
+  return prev.map((existing) => {
+    const updated = polled.find((c) => c.id === existing.id)
+    if (!updated) return existing
+    
     return {
-      ...ch,
-      // Preserve label; CH3/CH4 have no mode from hardware
-      mode: ch.id <= 2 ? (ch.mode ?? existing?.mode ?? 'CV') : (existing?.mode ?? 'CV'),
+      ...existing,
+      ...updated,
+      // Keep local mode if backend doesn't explicitly send a new one for this specific channel ID
+      mode: updated.mode ?? existing.mode ?? 'CV',
     }
   })
 }
@@ -98,7 +107,7 @@ export function usePowerSupply() {
   ])
   const [connected, setConnected] = useState(false)
   const [wsConnected, setWsConnected] = useState(false)
-  const [masterOutput, setMasterOutputState] = useState(false)
+  const [outputState, setOutputStateState] = useState(false)
   const [tracking, setTracking] = useState<'independent' | 'series' | 'parallel'>('independent')
   const [beep, setBeep] = useState(false)
   const [presets, setPresets] = useState<Preset[]>(defaultPresets)
@@ -148,6 +157,7 @@ export function usePowerSupply() {
     api.getStatus()
       .then((state) => {
         setConnected(state.connected)
+        setOutputStateState(state.output)
         setTracking(state.tracking)
         setBeep(state.beep)
         setChannels((prev) => applyDeviceState(state, prev))
@@ -158,6 +168,7 @@ export function usePowerSupply() {
       (state) => {
         console.log('[usePowerSupply WS callback] State received:', state)
         setConnected(state.connected)
+        setOutputStateState(state.output)
         setTracking(state.tracking)
         setBeep(state.beep)
         setChannels((prev) => {
@@ -186,7 +197,7 @@ useEffect(() => {
     if (!useLocalDemo || !connected) return
     const timer = setInterval(() => {
       setChannels((prev) => {
-        const next = prev.map((ch) => stepMeasurement(ch, masterOutput))
+        const next = prev.map((ch) => stepMeasurement(ch, outputState))
         setTelemetry((t) => {
           const sample: TelemetrySample = {
             t: Date.now(),
@@ -199,7 +210,7 @@ useEffect(() => {
       })
     }, 500)
     return () => clearInterval(timer)
-  }, [useLocalDemo, connected, masterOutput])
+  }, [useLocalDemo, connected, outputState])
 
   // Initial connection status for local demo.
   useEffect(() => {
@@ -219,24 +230,14 @@ useEffect(() => {
       const requestedI = patch.setCurrent ?? c.setCurrent
       const { setVoltage, setCurrent, currentCeiling } = clampChannelSettings(id, requestedV, requestedI)
 
-      if (useLocalDemo) {
-        setChannels((prev) =>
-          prev.map((ch) => (ch.id === id ? { ...ch, setVoltage, setCurrent } : ch)),
-        )
-      } else {
+      setChannels((prev) =>
+        prev.map((ch) => (ch.id === id ? { ...ch, setVoltage, setCurrent } : ch)),
+      )
+    
+      if (!useLocalDemo) {
         try {
           if (patch.setVoltage !== undefined) {
-            const result = await api.setVoltage(id, setVoltage)
-            if (result.setCurrent !== undefined && result.setCurrent < c.setCurrent - 0.001) {
-              log(
-                makeHistory(
-                  id,
-                  'Current limit derated',
-                  `Capped to ${result.setCurrent.toFixed(3)} A at ${setVoltage.toFixed(3)} V`,
-                  'warn',
-                ),
-              )
-            }
+            await api.setVoltage(id, setVoltage)
           }
           if (patch.setCurrent !== undefined) {
             await api.setCurrent(id, setCurrent)
@@ -268,10 +269,10 @@ useEffect(() => {
   )
   
   
-  const setMasterOutput = useCallback(
+  const setOutputState = useCallback(
     async (enabled: boolean) => {
       // Optimistically update local state immediately for instant UI feedback
-      setMasterOutputState(enabled)
+      setOutputStateState(enabled)
       setChannels((prev) =>
         prev.map((c) => ({
           ...c,
@@ -285,7 +286,7 @@ useEffect(() => {
         } catch (err) {
           handleApiError(err, 'Output control failed')
           // Revert local state on error
-          setMasterOutputState(!enabled)
+          setOutputStateState(!enabled)
           setChannels((prev) =>
             prev.map((c) => ({
               ...c,
@@ -309,13 +310,13 @@ useEffect(() => {
   )
 
   const toggleOutput = useCallback(() => {
-    void setMasterOutput(!masterOutput)
-  }, [masterOutput, setMasterOutput])
+    void setOutputState(!outputState)
+  }, [outputState, setOutputState])
 
   const emergencyOff = useCallback(() => {
-    void setMasterOutput(false)
+    void setOutputState(false)
     log(makeHistory('ALL', 'EMERGENCY OFF', 'All outputs disabled by operator', 'danger'))
-  }, [setMasterOutput, log])
+  }, [setOutputState, log])
 
   const applyPreset = useCallback(
     async (preset: Preset) => {
@@ -330,8 +331,6 @@ useEffect(() => {
               ...c,
               setVoltage: p.setVoltage,
               setCurrent: p.setCurrent,
-              // Presets do not auto-enable output on hardware; keep local output state too.
-              output: c.output,
               mode: p.mode ?? c.mode,
             }
           }),
@@ -366,7 +365,6 @@ useEffect(() => {
         channels: channelsRef.current.map((c) => ({
           setVoltage: c.setVoltage,
           setCurrent: c.setCurrent,
-          output: c.output,
           mode: c.mode,
         })),
       }
@@ -386,7 +384,6 @@ useEffect(() => {
                 channels: channelsRef.current.map((c) => ({
                   setVoltage: c.setVoltage,
                   setCurrent: c.setCurrent,
-                  output: c.output,
                   mode: c.mode,
                 })),
               }
@@ -527,7 +524,7 @@ useEffect(() => {
     [useLocalDemo, log, handleApiError],
   )
 
-  const totalPower = channels.reduce((sum, c) => sum + (masterOutput ? c.voltage * c.current : 0), 0)
+  const totalPower = channels.reduce((sum, c) => sum + (outputState ? c.voltage * c.current : 0), 0)
 
   return {
     channels,
@@ -539,11 +536,11 @@ useEffect(() => {
     beep,
     presets,
     totalPower,
-    masterOutput,
+    outputState,
     useLocalDemo,
     setChannel,
     toggleOutput,
-    setMasterOutput,
+    setOutputState,
     emergencyOff,
     applyPreset,
     savePreset,
