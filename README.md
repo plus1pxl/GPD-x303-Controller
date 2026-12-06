@@ -19,6 +19,23 @@ Designed as a responsive, touch-friendly alternative to traditional bench power 
 * USB serial communication
 * Automatic connection and reconnection
 * Demo mode for development without connected hardware
+## Screenshots
+
+### Main Control Panel
+![Main Page](./images/main-page.jpg)
+
+### Live Telemetry Graph
+![Live Telemetry](./images/live-telemetry.jpg)
+
+### Events Page
+![Event History](./images/event-history.jpg)
+
+### Local Presets
+![Presets Page](./images/presets.jpg)
+
+### Connection Settings
+![Settings Page](./images/settings.jpg)
+
 
 ## Channel Specifications
 
@@ -102,6 +119,11 @@ Always verify voltage and current settings before connecting a load.
 **Active development**
 
 The project is currently being integrated with the physical GPD-4303S hardware.
+
+## To-Do
+
+- [ ] Persist presets across page refreshes by storing them in a backend JSON file (`presets.json` via API endpoints)
+- [ ] Port application backend to an ESP32 (C++ / ESPAsyncWebServer) for standalone Wi-Fi bench operation
 
 ## License
 

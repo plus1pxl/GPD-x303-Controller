@@ -197,19 +197,6 @@ export function SettingsView({
             )}
           </div>
         </Row>
-        <Row title="Tracking" desc="TRACK0 independent, TRACK1 series (60 V), TRACK2 parallel (6 A)">
-          <select
-            value={tracking}
-            disabled={!connected}
-            onChange={(e) => onSetTracking(e.target.value as 'independent' | 'series' | 'parallel')}
-            aria-label="Tracking mode"
-            className="h-8 rounded-md border border-border bg-panel px-2 font-mono text-xs uppercase tracking-wide disabled:opacity-50"
-          >
-            <option value="independent">Independent</option>
-            <option value="series">Series · 60 V</option>
-            <option value="parallel">Parallel · 6 A</option>
-          </select>
-        </Row>
       </section>
 
       <section className="rounded-xl border border-border bg-card panel-inset">
