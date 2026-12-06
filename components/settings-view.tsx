@@ -112,9 +112,10 @@ export function SettingsView({
     setConnecting(true)
     try {
       await onConnectManual(selectedPort, selectedBaudRate)
-    } catch (err) {
+    } catch (err: unknown) {
+      const errorMessage = err instanceof Error ? err.message : String(err)
       console.error('Connection failed:', err)
-      alert(`Connection failed: ${err.message}`)
+      alert(`Connection failed: ${errorMessage}`)
     } finally {
       setConnecting(false)
     }
@@ -124,9 +125,10 @@ export function SettingsView({
     if (!onDisconnectManual) return
     try {
       await onDisconnectManual()
-    } catch (err) {
-      console.error('Disconnect failed:', err)
-      alert(`Disconnect failed: ${err.message}`)
+    } catch (err: unknown) {
+      const errorMessage = err instanceof Error ? err.message : String(err)
+      console.error('Connection failed:', err)
+      alert(`Connection failed: ${errorMessage}`)
     }
   }
 
