@@ -12,18 +12,38 @@ interface ChannelPanelProps {
   accent: string
   onSet: (patch: { setVoltage?: number; setCurrent?: number }) => void
   outputState: boolean
-  effectiveMode?: ChannelMode // Shared mode from grouped channels (4<-2, 3<-1)
+  effectiveMode?: ChannelMode
+  disabled?: boolean
+  voltageMax?: number
+  currentMax?: number
+  maxCurrentAt?: (voltage: number) => number
+  envelope?: string
+  ammeterFullScale?: number
 }
 
-export function ChannelPanel({ channel, accent, onSet, outputState, effectiveMode }: ChannelPanelProps) {
+export function ChannelPanel({
+  channel,
+  accent,
+  onSet,
+  outputState,
+  effectiveMode,
+  disabled = false,
+  voltageMax,
+  currentMax,
+  maxCurrentAt,
+  envelope,
+  ammeterFullScale,
+}: ChannelPanelProps) {
   const power = outputState ? channel.voltage * channel.current : 0
   const nearLimit = outputState && channel.current >= channel.setCurrent * 0.9
   const displayMode = effectiveMode ?? channel.mode
   const [liveCurrentLimit, setLiveCurrentLimit] = useState(channel.setCurrent)
   const isHoldingRef = useRef(false)
   const spec = CHANNEL_LIMITS[channel.id]
-  const currentCeiling = spec.maxCurrentAt(channel.setVoltage)
-  const derated = currentCeiling < spec.currentMax
+  const voltageLimit = voltageMax ?? spec.voltageMax
+  const currentLimit = currentMax ?? spec.currentMax
+  const currentCeiling = (maxCurrentAt ?? spec.maxCurrentAt)(channel.setVoltage)
+  const derated = currentCeiling < currentLimit
 
   const handleVoltageChange = useCallback((v: number) => {
     onSet({ setVoltage: v })
@@ -48,9 +68,12 @@ const handleCurrentLimitLive = useCallback((v: number) => {
   
   return (
     <section
-      className="flex flex-col gap-4 rounded-xl border border-border bg-card p-4 panel-inset"
-      style={{ borderTopColor: outputState ? accent : undefined }}
+      className={`flex flex-col gap-4 rounded-xl border border-border bg-card p-4 panel-inset ${
+        disabled ? 'pointer-events-none opacity-40 grayscale' : ''
+      }`}
+      style={{ borderTopColor: outputState && !disabled ? accent : undefined }}
       aria-label={`${channel.label} panel`}
+      aria-disabled={disabled}
     >
       {/* Header */}
       <header className="flex items-center justify-between gap-3">
@@ -66,7 +89,7 @@ const handleCurrentLimitLive = useCallback((v: number) => {
           <div className="min-w-0">
             <h2 className="font-mono text-lg font-semibold leading-none tracking-wide">{channel.label}</h2>
             <p className="mt-1 truncate font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
-              {spec.envelope}
+              {envelope ?? spec.envelope}
             </p>
           </div>
         </div>
@@ -80,9 +103,10 @@ const handleCurrentLimitLive = useCallback((v: number) => {
       <div className="rounded-lg border border-border bg-bezel px-2 pt-2 panel-inset">
         <AnalogAmmeter
           value={channel.current}
-          limit={liveCurrentLimit} // Use live state here so redline moves instantly
+          limit={liveCurrentLimit}
           accent={accent}
-          active={outputState}
+          active={outputState && !disabled}
+          fullScale={ammeterFullScale}
         />
       </div>
 
@@ -117,7 +141,7 @@ const handleCurrentLimitLive = useCallback((v: number) => {
           unit="V"
           value={channel.setVoltage}
           min={0}
-          max={spec.voltageMax}
+          max={voltageLimit}
           step={0.1}
           accent={accent}
           onChange={handleVoltageChange}

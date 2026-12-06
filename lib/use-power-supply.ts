@@ -10,6 +10,7 @@ import {
 } from './api-client'
 import { CURRENT_MAX, clampChannelSettings } from './types'
 import type { Channel, HistoryEntry, Preset, TelemetrySample } from './types'
+import { combinedSample, type TrackingMode } from './tracking'
 import { defaultPresets, initialChannels } from './mock-data'
 
 const MAX_SAMPLES = 120
@@ -54,7 +55,7 @@ function stepMeasurement(ch: Channel, outputStateOn: boolean): Channel {
       ...ch,
       current: finalCurrent,
       voltage: Number(voltage.toFixed(3)),
-      mode: Math.abs(finalCurrent - ch.setCurrent) <= 0.001 ? 'CC' : 'CV',
+      mode: finalCurrent >= ch.setCurrent ? 'CC' : 'CV',
     }
   }
 
@@ -69,7 +70,7 @@ function stepMeasurement(ch: Channel, outputStateOn: boolean): Channel {
     ...ch,
     current: finalCurrent,
     voltage: Number(ch.setVoltage.toFixed(3)),
-    mode: Math.abs(finalCurrent - ch.setCurrent) <= 0.001 ? 'CC' : 'CV',
+    mode: finalCurrent <= ch.setCurrent ? 'CC' : 'CV',
   }
 }
 
@@ -108,11 +109,14 @@ export function usePowerSupply() {
   const [connected, setConnected] = useState(false)
   const [wsConnected, setWsConnected] = useState(false)
   const [outputState, setOutputStateState] = useState(false)
-  const [tracking, setTracking] = useState<'independent' | 'series' | 'parallel'>('independent')
+  const [tracking, setTracking] = useState<TrackingMode>('independent')
+  const trackingRef = useRef<TrackingMode>(tracking)
+  trackingRef.current = tracking
   const [beep, setBeep] = useState(false)
   const [presets, setPresets] = useState<Preset[]>(defaultPresets)
   const channelsRef = useRef(channels)
   channelsRef.current = channels
+  const pendingOutputRef = useRef<boolean | null>(null)
 
   const log = useCallback((entry: HistoryEntry) => {
     setHistory((h) => [entry, ...h].slice(0, 60))
@@ -157,7 +161,10 @@ export function usePowerSupply() {
     api.getStatus()
       .then((state) => {
         setConnected(state.connected)
-        setOutputStateState(state.output)
+        if (pendingOutputRef.current !== null && state.output === pendingOutputRef.current) {
+          pendingOutputRef.current = null
+        }
+        setOutputStateState(pendingOutputRef.current !== null ? pendingOutputRef.current : state.output)
         setTracking(state.tracking)
         setBeep(state.beep)
         setChannels((prev) => applyDeviceState(state, prev))
@@ -168,7 +175,10 @@ export function usePowerSupply() {
       (state) => {
         console.log('[usePowerSupply WS callback] State received:', state)
         setConnected(state.connected)
-        setOutputStateState(state.output)
+        if (pendingOutputRef.current !== null && state.output === pendingOutputRef.current) {
+          pendingOutputRef.current = null
+        }
+        setOutputStateState(pendingOutputRef.current !== null ? pendingOutputRef.current : state.output)
         setTracking(state.tracking)
         setBeep(state.beep)
         setChannels((prev) => {
@@ -178,10 +188,11 @@ export function usePowerSupply() {
         })
         setTelemetry((t) => {
           const next = applyDeviceState(state, channelsRef.current)
+          const combined = combinedSample(next, trackingRef.current)
           const sample: TelemetrySample = {
             t: Date.now(),
-            current: next.map((c) => c.current),
-            voltage: next.map((c) => c.voltage),
+            current: combined.current,
+            voltage: combined.voltage,
           }
           return [...t, sample].slice(-MAX_SAMPLES)
         })
@@ -199,10 +210,11 @@ useEffect(() => {
       setChannels((prev) => {
         const next = prev.map((ch) => stepMeasurement(ch, outputState))
         setTelemetry((t) => {
+          const combined = combinedSample(next, trackingRef.current)
           const sample: TelemetrySample = {
             t: Date.now(),
-            current: next.map((c) => c.current),
-            voltage: next.map((c) => c.voltage),
+            current: combined.current,
+            voltage: combined.voltage,
           }
           return [...t, sample].slice(-MAX_SAMPLES)
         })
@@ -226,12 +238,24 @@ useEffect(() => {
       const c = channelsRef.current.find((ch) => ch.id === id)
       if (!c) return
 
-      const requestedV = patch.setVoltage ?? c.setVoltage
-      const requestedI = patch.setCurrent ?? c.setCurrent
+      const mode = trackingRef.current
+      const ganged = mode !== 'independent' && id === 1
+      const requestedV =
+        ganged && mode === 'series' && patch.setVoltage !== undefined
+          ? patch.setVoltage / 2
+          : (patch.setVoltage ?? c.setVoltage)
+      const requestedI =
+        ganged && mode === 'parallel' && patch.setCurrent !== undefined
+          ? patch.setCurrent / 2
+          : (patch.setCurrent ?? c.setCurrent)
       const { setVoltage, setCurrent, currentCeiling } = clampChannelSettings(id, requestedV, requestedI)
 
       setChannels((prev) =>
-        prev.map((ch) => (ch.id === id ? { ...ch, setVoltage, setCurrent } : ch)),
+        prev.map((ch) => {
+          if (ch.id === id) return { ...ch, setVoltage, setCurrent }
+          if (ganged && ch.id === 2) return { ...ch, setVoltage, setCurrent }
+          return ch
+        }),
       )
     
       if (!useLocalDemo) {
@@ -249,17 +273,29 @@ useEffect(() => {
       }
 
       if (patch.setVoltage !== undefined) {
-        log(makeHistory(id, 'Set voltage', `${setVoltage.toFixed(3)} V`))
+        const shown = ganged && mode === 'series' ? setVoltage * 2 : setVoltage
+        log(
+          makeHistory(
+            id,
+            'Set voltage',
+            ganged && mode === 'series'
+              ? `${shown.toFixed(3)} V series (${setVoltage.toFixed(3)} V per channel)`
+              : `${shown.toFixed(3)} V`,
+          ),
+        )
       }
       if (patch.setCurrent !== undefined) {
+        const shown = ganged && mode === 'parallel' ? setCurrent * 2 : setCurrent
         const rejected = requestedI > currentCeiling + 0.001
         log(
           makeHistory(
             id,
             'Set current limit',
-            rejected
-              ? `${setCurrent.toFixed(3)} A (max ${currentCeiling.toFixed(3)} A at ${setVoltage.toFixed(3)} V)`
-              : `${setCurrent.toFixed(3)} A`,
+            ganged && mode === 'parallel'
+              ? `${shown.toFixed(3)} A parallel (${setCurrent.toFixed(3)} A per channel)`
+              : rejected
+                ? `${setCurrent.toFixed(3)} A (max ${currentCeiling.toFixed(3)} A at ${setVoltage.toFixed(3)} V)`
+                : `${setCurrent.toFixed(3)} A`,
             rejected ? 'warn' : 'info',
           ),
         )
@@ -271,28 +307,18 @@ useEffect(() => {
   
   const setOutputState = useCallback(
     async (enabled: boolean) => {
+      pendingOutputRef.current = enabled
       // Optimistically update local state immediately for instant UI feedback
       setOutputStateState(enabled)
-      setChannels((prev) =>
-        prev.map((c) => ({
-          ...c,
-          output: enabled,
-        }))
-      )
 
       if (!useLocalDemo) {
         try {
           await api.setOutput(enabled)
         } catch (err) {
+          pendingOutputRef.current = null
           handleApiError(err, 'Output control failed')
           // Revert local state on error
           setOutputStateState(!enabled)
-          setChannels((prev) =>
-            prev.map((c) => ({
-              ...c,
-              output: !enabled,
-            }))
-          )
           return
         }
       }
@@ -491,18 +517,33 @@ useEffect(() => {
   }, [useLocalDemo, log, handleApiError])
 
   const setTrackingMode = useCallback(
-    async (mode: 'independent' | 'series' | 'parallel') => {
-      if (useLocalDemo) {
-        setTracking(mode)
-      } else {
+    async (mode: TrackingMode) => {
+      const previous = trackingRef.current
+      trackingRef.current = mode
+      setTracking(mode)
+      if (mode !== 'independent') {
+        setChannels((prev) => {
+          const master = prev.find((ch) => ch.id === 1)
+          if (!master) return prev
+          return prev.map((ch) =>
+            ch.id === 2 ? { ...ch, setVoltage: master.setVoltage, setCurrent: master.setCurrent } : ch,
+          )
+        })
+      }
+      if (!useLocalDemo) {
         try {
-          await api.setTracking(mode)
+          const result = await api.setTrackingMode(mode)
+          log(makeHistory('ALL', 'Tracking changed', `${mode} (${result.command})`, 'info'))
+          return
         } catch (err) {
+          trackingRef.current = previous
+          setTracking(previous)
           handleApiError(err, 'Tracking change failed')
           return
         }
       }
-      log(makeHistory('ALL', 'Tracking changed', mode, 'info'))
+      const command = mode === 'series' ? 'TRACK1' : mode === 'parallel' ? 'TRACK2' : 'TRACK0'
+      log(makeHistory('ALL', 'Tracking changed', `${mode} (${command})`, 'info'))
     },
     [useLocalDemo, log, handleApiError],
   )

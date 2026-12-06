@@ -75,8 +75,7 @@ export function deviceStateToChannels(state: DeviceState): Channel[] {
 
     const current = Number(ch.current ?? 0)
     const setCurrent = Number(ch.setCurrent ?? 0)
-    // CC if current equals set current (within 1mA tolerance), otherwise CV
-    const mode = current <= setCurrent ? 'CV' : 'CC'
+    const mode = current >= setCurrent ? 'CC' : 'CV'
 
     return {
       id,
@@ -121,8 +120,8 @@ export const api = {
       body: JSON.stringify({ enabled }),
     }),
 
-  setTracking: (mode: 'independent' | 'series' | 'parallel') =>
-    apiFetch<{ tracking: string }>('/api/tracking', {
+  setTrackingMode: (mode: 'independent' | 'series' | 'parallel') =>
+    apiFetch<{ tracking: string; command: string }>('/api/tracking', {
       method: 'POST',
       body: JSON.stringify({ mode }),
     }),

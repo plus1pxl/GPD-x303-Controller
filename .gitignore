@@ -12,5 +12,4 @@ __v0_jsx-dev-runtime.ts
 # Common ignores
 node_modules
 .next/
-.claude/
 .DS_Store

@@ -4,10 +4,12 @@ import { useState } from 'react'
 import { CHANNEL_ACCENT } from '@/lib/mock-data'
 import { CURRENT_MAX, VOLTAGE_MAX } from '@/lib/types'
 import type { Channel, TelemetrySample } from '@/lib/types'
+import { PARALLEL_CURRENT_MAX, SERIES_VOLTAGE_MAX, type TrackingMode } from '@/lib/tracking'
 
 interface TelemetryGraphProps {
   telemetry: TelemetrySample[]
   channels: Channel[]
+  tracking: TrackingMode
 }
 
 type Metric = 'current' | 'voltage'
@@ -19,11 +21,19 @@ const PAD_R = 16
 const PAD_T = 16
 const PAD_B = 28
 
-export function TelemetryGraph({ telemetry, channels }: TelemetryGraphProps) {
+export function TelemetryGraph({ telemetry, channels, tracking }: TelemetryGraphProps) {
   const [metric, setMetric] = useState<Metric>('current')
   const [visible, setVisible] = useState<Record<number, boolean>>({ 1: true, 2: true, 3: true, 4: true })
 
-  const max = metric === 'current' ? CURRENT_MAX : VOLTAGE_MAX
+  const ganged = tracking !== 'independent'
+  const max =
+    metric === 'current'
+      ? tracking === 'parallel'
+        ? PARALLEL_CURRENT_MAX
+        : CURRENT_MAX
+      : tracking === 'series'
+        ? SERIES_VOLTAGE_MAX
+        : VOLTAGE_MAX
   const plotW = W - PAD_L - PAD_R
   const plotH = H - PAD_T - PAD_B
   const n = telemetry.length
@@ -31,7 +41,7 @@ export function TelemetryGraph({ telemetry, channels }: TelemetryGraphProps) {
   const x = (i: number) => PAD_L + (n <= 1 ? plotW : (i / (n - 1)) * plotW)
   const y = (v: number) => PAD_T + plotH - (v / max) * plotH
 
-  const gridLines = metric === 'current' ? [0, 0.75, 1.5, 2.25, 3] : [0, 7.5, 15, 22.5, 30]
+  const gridLines = [0, 0.25, 0.5, 0.75, 1].map((f) => Number((f * max).toFixed(2)))
 
   function pathFor(chIndex: number) {
     if (n < 2) return ''
@@ -98,7 +108,7 @@ export function TelemetryGraph({ telemetry, channels }: TelemetryGraphProps) {
           </text>
 
           {channels.map((c, i) =>
-            visible[c.id] ? (
+            visible[c.id] && !(ganged && c.id === 2) ? (
               <path
                 key={c.id}
                 d={pathFor(i)}
@@ -120,20 +130,28 @@ export function TelemetryGraph({ telemetry, channels }: TelemetryGraphProps) {
 
       {/* Legend / series toggles */}
       <div className="flex flex-wrap gap-2">
-        {channels.map((c) => (
+        {channels.map((c) => {
+          const slaved = ganged && c.id === 2
+          return (
           <button
             key={c.id}
             type="button"
+            disabled={slaved}
             onClick={() => setVisible((v) => ({ ...v, [c.id]: !v[c.id] }))}
             className={`flex h-9 items-center gap-2 rounded-md border px-3 font-mono text-xs transition-opacity ${
-              visible[c.id] ? 'border-border bg-panel' : 'border-border/50 bg-transparent opacity-40'
+              slaved
+                ? 'cursor-not-allowed border-border/50 bg-transparent opacity-40'
+                : visible[c.id]
+                  ? 'border-border bg-panel'
+                  : 'border-border/50 bg-transparent opacity-40'
             }`}
-            aria-pressed={visible[c.id]}
+            aria-pressed={visible[c.id] && !slaved}
           >
             <span className="h-2.5 w-2.5 rounded-full" style={{ background: CHANNEL_ACCENT[c.id] }} aria-hidden />
-            {c.label}
+            {slaved ? `${c.label} in CH1` : c.label}
           </button>
-        ))}
+          )
+        })}
       </div>
     </div>
   )
