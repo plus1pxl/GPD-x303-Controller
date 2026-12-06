@@ -11,6 +11,7 @@ const {
   validateVoltage,
   validateCurrent,
   validateTracking,
+  trackingToCode,
   validateMemorySlot,
 } = require('./validation')
 
@@ -518,15 +519,17 @@ function buildApiRouter(wss) {
   api.post('/tracking', async (req, res) => {
     try {
       const mode = validateTracking(req.body?.mode)
+      const command = `TRACK${trackingToCode(mode)}`
+      console.log(`[API] setTrackingMode ${command}`)
       if (demoMode) {
         mergeState({ tracking: mode })
         broadcast(wss, deviceState)
-        return res.json({ tracking: mode })
+        return res.json({ tracking: mode, command })
       }
       await driver.setTracking(mode)
       mergeState({ tracking: mode })
       broadcast(wss, deviceState)
-      res.json({ tracking: mode })
+      res.json({ tracking: mode, command })
     } catch (err) {
       await handleDriverError(err, res)
     }

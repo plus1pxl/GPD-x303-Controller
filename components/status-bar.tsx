@@ -1,11 +1,14 @@
 'use client'
 
-import { Activity, OctagonX, Power, Wifi, WifiOff } from 'lucide-react'
+import { Activity, Power, Wifi, WifiOff } from 'lucide-react'
+import type { TrackingMode } from '@/lib/tracking'
 
 interface StatusBarProps {
   connected: boolean
   totalPower: number
   outputState: boolean
+  tracking: TrackingMode
+  onTrackingChange: (mode: TrackingMode) => void
   onToggleoutputState: () => void
   onEmergencyOff: () => void
   onToggleConnection: () => void
@@ -16,6 +19,8 @@ export function StatusBar({
   connected,
   totalPower,
   outputState,
+  tracking,
+  onTrackingChange,
   onToggleoutputState,
   onEmergencyOff,
   onToggleConnection,
@@ -61,6 +66,20 @@ export function StatusBar({
             aria-hidden
           />
         </button>
+
+        <label className="flex h-10 items-center gap-2 rounded-md border border-border bg-panel px-3 panel-inset">
+          <span className="font-mono text-[10px] uppercase tracking-widest text-muted-foreground">Track</span>
+          <select
+            value={tracking}
+            onChange={(e) => onTrackingChange(e.target.value as TrackingMode)}
+            aria-label="Tracking mode"
+            className="h-8 bg-transparent font-mono text-xs uppercase tracking-wide text-foreground outline-none"
+          >
+            <option value="independent">Independent</option>
+            <option value="series">Series · 60 V</option>
+            <option value="parallel">Parallel · 6 A</option>
+          </select>
+        </label>
 
         {/* Master Output Toggle (Persistent across all pages) */}
         <button

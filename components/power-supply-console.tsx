@@ -10,6 +10,7 @@ import { SettingsView } from './settings-view'
 import { StatusBar } from './status-bar'
 import { TelemetryGraph } from './telemetry-graph'
 import { CHANNEL_ACCENT } from '@/lib/mock-data'
+import { viewChannel } from '@/lib/tracking'
 import { usePowerSupply } from '@/lib/use-power-supply'
 
 export function PowerSupplyConsole() {
@@ -48,6 +49,8 @@ export function PowerSupplyConsole() {
         connected={ps.connected}
         totalPower={ps.totalPower}
         outputState={ps.outputState}
+        tracking={ps.tracking}
+        onTrackingChange={(mode) => void ps.setTrackingMode(mode)}
         onToggleoutputState={() => ps.toggleOutput()}
         onEmergencyOff={ps.emergencyOff}
         onToggleConnection={() => void ps.reconnect()}
@@ -83,18 +86,25 @@ export function PowerSupplyConsole() {
               {channelTabs.map((tab, idx) => {
                 if (!tab.channel) return null
                 const isMobileVisible = mobileActiveTab === idx
+                const view = viewChannel(tab.channel, ps.channels, ps.tracking)
                 return (
                   <div
                     key={tab.label}
                     className={`${isMobileVisible ? 'block' : 'hidden'} md:block`}
                   >
-                    <ChannelPanel
-                      channel={tab.channel}
-                      accent={CHANNEL_ACCENT[tab.channel.id]}
-                      outputState={ps.outputState}
-                      effectiveMode={tab.channel.mode}
-                      onSet={(patch) => void ps.setChannel(tab.channel!.id, patch)}
-                    />
+                  <ChannelPanel
+                    channel={view.channel}
+                    accent={CHANNEL_ACCENT[tab.channel.id]}
+                    outputState={ps.outputState}
+                    effectiveMode={view.channel.mode} // <-- Fix: use view.channel.mode here
+                    disabled={view.disabled}
+                    voltageMax={view.voltageMax}
+                    currentMax={view.currentMax}
+                    maxCurrentAt={view.maxCurrentAt}
+                    envelope={view.envelope}
+                    ammeterFullScale={view.ammeterFullScale}
+                    onSet={(patch) => void ps.setChannel(tab.channel!.id, patch)}
+                  />
                   </div>
                 )
               })}
@@ -119,7 +129,7 @@ export function PowerSupplyConsole() {
               </button>
               {telemetryOpen && (
                 <div className="mt-4">
-                  <TelemetryGraph telemetry={ps.telemetry} channels={ps.channels} />
+                  <TelemetryGraph telemetry={ps.telemetry} channels={ps.channels} tracking={ps.tracking} />
                 </div>
               )}
             </div>

@@ -241,8 +241,10 @@ async autoConnect(preferredPath) {
 
   async setTracking(mode) {
     const code = trackingToCode(mode)
-    await this.sendCommand(`TRACK${code}`)
-    return mode
+    const command = `TRACK${code}`
+    console.log(`[TRACK] ${command} (${mode})`)
+    await this.sendCommand(command)
+    return { mode, command }
   }
 
   async setBeep(enabled) {

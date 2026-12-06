@@ -10,6 +10,8 @@ interface AnalogAmmeterProps {
   limit: number
   accent: string
   active: boolean
+  /** Scale end. Parallel tracking uses 6 A; each channel is otherwise 3.2 A. */
+  fullScale?: number
 }
 
 const CX = 100
@@ -27,26 +29,26 @@ function polar(r: number, angleDeg: number) {
   }
 }
 
-function valueToAngle(v: number) {
-  const f = Math.max(0, Math.min(v / CURRENT_MAX, 1))
+function valueToAngle(v: number, fullScale: number) {
+  const f = Math.max(0, Math.min(v / fullScale, 1))
   return START_ANGLE - f * SWEEP
 }
 
-function arcPath(fromValue: number, toValue: number, radius: number) {
-  const a0 = valueToAngle(fromValue)
-  const a1 = valueToAngle(toValue)
+function arcPath(fromValue: number, toValue: number, radius: number, fullScale: number) {
+  const a0 = valueToAngle(fromValue, fullScale)
+  const a1 = valueToAngle(toValue, fullScale)
   const p0 = polar(radius, a0)
   const p1 = polar(radius, a1)
   const largeArc = Math.abs(a0 - a1) > 180 ? 1 : 0
   return `M ${p0.x.toFixed(3)} ${p0.y.toFixed(3)} A ${radius} ${radius} 0 ${largeArc} 1 ${p1.x.toFixed(3)} ${p1.y.toFixed(3)}`
 }
 
-export function AnalogAmmeter({ value, limit, accent, active }: AnalogAmmeterProps) {
+export function AnalogAmmeter({ value, limit, accent, active, fullScale = CURRENT_MAX }: AnalogAmmeterProps) {
   const gradientId = useId()
   const glowId = useId()
 
   const targetValue = active ? value : 0
-  const targetAngle = valueToAngle(targetValue)
+  const targetAngle = valueToAngle(targetValue, fullScale)
   const targetRotation = 90 - targetAngle
 
   // Local state for smooth spring/lerp interpolation
@@ -70,16 +72,16 @@ export function AnalogAmmeter({ value, limit, accent, active }: AnalogAmmeterPro
     return () => cancelAnimationFrame(animationFrameId)
   }, [targetRotation])
 
-  const majors = Array.from({ length: 7 }, (_, i) => Number((i * (CURRENT_MAX / 6)).toFixed(1)))
-  const minors = Array.from({ length: 31 }, (_, i) => i * 0.1).filter(
-    (v) => Math.abs((v * 2) % 1) > 0.001,
+  const majors = Array.from({ length: 7 }, (_, i) => Number((i * (fullScale / 6)).toFixed(2)))
+  const minors = Array.from({ length: 31 }, (_, i) => Number((i * (fullScale / 30)).toFixed(3))).filter(
+    (v) => !majors.some((m) => Math.abs(m - v) < fullScale / 200),
   )
 
   const nearLimit = active && limit > 0 && value >= limit * 0.9
   const overSoft = active && limit > 0 && value >= limit * 0.98
   const needleColor = overSoft ? 'var(--danger)' : nearLimit ? 'var(--cc)' : accent
 
-  const limitAngle = valueToAngle(limit)
+  const limitAngle = valueToAngle(limit, fullScale)
   const limitOuter = polar(R + 6, limitAngle)
   const limitInner = polar(R - 16, limitAngle)
 
@@ -88,7 +90,7 @@ export function AnalogAmmeter({ value, limit, accent, active }: AnalogAmmeterPro
       viewBox="0 0 200 132"
       className="w-full"
       role="img"
-      aria-label={`Ammeter reading ${value.toFixed(3)} amps of ${CURRENT_MAX} amps full scale`}
+      aria-label={`Ammeter reading ${value.toFixed(3)} amps of ${fullScale} amps full scale`}
     >
       <defs>
         <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
@@ -112,15 +114,15 @@ export function AnalogAmmeter({ value, limit, accent, active }: AnalogAmmeterPro
 
       {/* Scale arc */}
       <path
-        d={arcPath(0, CURRENT_MAX, R)}
+        d={arcPath(0, fullScale, R, fullScale)}
         fill="none"
         stroke="oklch(0.4 0.008 250)"
         strokeWidth="1.5"
       />
 
-      {limit < CURRENT_MAX && (
+      {limit < fullScale && (
         <path
-          d={arcPath(limit, CURRENT_MAX, R)}
+          d={arcPath(limit, fullScale, R, fullScale)}
           fill="none"
           stroke="var(--danger)"
           strokeOpacity="0.7"
@@ -130,7 +132,7 @@ export function AnalogAmmeter({ value, limit, accent, active }: AnalogAmmeterPro
       )}
       {active && (
         <path
-          d={arcPath(0, Math.min(value, limit), R)}
+          d={arcPath(0, Math.min(value, limit), R, fullScale)}
           fill="none"
           stroke={needleColor}
           strokeWidth="4"
@@ -139,7 +141,7 @@ export function AnalogAmmeter({ value, limit, accent, active }: AnalogAmmeterPro
       )}
 
       {minors.map((v) => {
-        const a = valueToAngle(v)
+        const a = valueToAngle(v, fullScale)
         const p1 = polar(R - 3, a)
         const p2 = polar(R - 9, a)
         return (
@@ -156,7 +158,7 @@ export function AnalogAmmeter({ value, limit, accent, active }: AnalogAmmeterPro
       })}
 
       {majors.map((v) => {
-        const a = valueToAngle(v)
+        const a = valueToAngle(v, fullScale)
         const p1 = polar(R - 2, a)
         const p2 = polar(R - 13, a)
         const label = polar(R - 25, a)
@@ -185,7 +187,7 @@ export function AnalogAmmeter({ value, limit, accent, active }: AnalogAmmeterPro
         )
       })}
 
-      {limit < CURRENT_MAX && (
+      {limit < fullScale && (
         <line
           x1={limitOuter.x}
           y1={limitOuter.y}
